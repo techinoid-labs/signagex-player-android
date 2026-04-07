@@ -1,0 +1,24 @@
+{
+  "mediaItems": [
+    {
+      "nic": "ethernet_1",
+      "mac": "4B:3C:2D:1A:9O:8V"
+    },
+    {
+      "nic": "ethernet_2",
+      "mac": "5B:3C:6D:1A:9O:8V"
+    },
+    {
+      "nic": "ethernet_3",
+      "mac": "4B:3C:5D:4A:2O:2V"
+    },
+    {
+      "nic": "wifi",
+      "mac": "BB:CC:DD:EE:FF"
+    },
+    {
+      "nic": "sim_card",
+      "mac": "WB:EE:HH:6D:FG:CG"
+    }
+  ]
+}

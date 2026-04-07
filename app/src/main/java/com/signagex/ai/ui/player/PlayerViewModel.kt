@@ -1,0 +1,749 @@
+package com.signagex.ai.ui.player
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance
+import com.google.gson.Gson
+import com.signagex.ai.data.PlayerSettings
+import com.signagex.ai.data.repository.SharedPrefsHelper
+import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
+import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_INTERACTIVITY
+import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
+import com.signagex.ai.data.restriction.CampaignScheduler
+import com.signagex.ai.data.restriction.RestrictionEngine
+import com.signagex.ai.data.service.MqttClientService
+import com.signagex.ai.domain.PlayerModel
+import com.signagex.ai.domain.model.campaign.Campaign
+import com.signagex.ai.domain.model.interactivity.InteractivityData
+import com.signagex.ai.networks.NetworkReceiver
+import com.signagex.ai.ui.fragments.download.DownloadHelper
+import com.signagex.ai.utils.FileUtils
+import com.signagex.ai.utils.Utils
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+
+
+@HiltViewModel
+class PlayerViewModel @Inject constructor(
+    private val application: Application,
+    private val mPlaylist: com.signagex.ai.playlist.CampaignCycler,
+    private val mPref: SharedPrefsHelper,
+    private val restrictionEngine: RestrictionEngine,
+    private val campaignScheduler: CampaignScheduler,
+) : ViewModel() {
+    companion object {
+        private const val TAG = "PlayerViewModel"
+        const val MQTT_MESSAGE_RECEIVED = "mqtt.message.received"
+        const val MQTT_MESSAGE_RECEIVED_DELETE_PLAYER = "mqtt.message.received.delete.player"
+        const val TOUCH_INTERACTIVITY = "com.signagex.TOUCH_INTERACTIVITY"
+    }
+
+    sealed class UIManager {
+        data object ConnectingScreen : UIManager()
+        data class ShowParingScreen(val message: String) : UIManager()
+        data object NoContentScreen : UIManager()
+        data class DownloadingScreen(val mediaList: List<String>) : UIManager()
+        data class ApplyRotation(val rotation: String) : UIManager()
+        data class DisplayMedia(
+            val campaign: com.signagex.ai.domain.model.campaign.Campaign,
+            val playbackType: String,
+        ) : UIManager()
+    }
+
+    val _uiManager = MutableLiveData<UIManager>()
+
+    private val appReceiver = AppReceiver()
+    private val networkReceiver = NetworkReceiver(this)
+    private var durationJob: Job? = null
+
+    // Current playing campaign ID for tracking
+    private var currentPlayingCampaignId: String? = null
+
+    // Campaign validity listener
+    private val validityListener = object : CampaignScheduler.CampaignValidityListener {
+        override fun onCampaignBecameValid(campaign: com.signagex.ai.domain.model.campaign.Campaign) {
+            try {
+                Log.d(
+                    TAG,
+                    "Campaign ${campaign.campaign_id} became valid - checking if should start playback"
+                )
+
+                // If no campaign is currently playing, start this one
+                val currentCampaign = mPlaylist.getCurrentCampaign()
+                if (currentCampaign == null || currentPlayingCampaignId == null) {
+                    Log.d(
+                        TAG,
+                        "No campaign currently playing, starting valid campaign ${campaign.campaign_id}"
+                    )
+                    // Find and start the valid campaign
+                    val campaigns = mPlaylist.getCampaignList()
+                    val campaignIndex =
+                        campaigns.indexOfFirst { it.campaign_id == campaign.campaign_id }
+                    if (campaignIndex >= 0) {
+                        mPlaylist.setCampaignIndex(campaignIndex)
+                        Handler(Looper.getMainLooper()).post {
+                            displayNextCampaign()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error handling campaign became valid: ${e.message}", e)
+            }
+        }
+
+        override fun onCampaignBecameInvalid(
+            campaign: com.signagex.ai.domain.model.campaign.Campaign,
+            reason: String,
+        ) {
+            try {
+                Log.d(TAG, "Campaign ${campaign.campaign_id} became invalid (reason: $reason)")
+
+                // If this is the currently playing campaign, stop it
+                if (currentPlayingCampaignId == campaign.campaign_id) {
+                    Log.d(
+                        TAG,
+                        "Stopping currently playing campaign ${campaign.campaign_id} due to: $reason"
+                    )
+                    Handler(Looper.getMainLooper()).post {
+                        stopCurrentCampaignGracefully()
+                        // Try to find and start next valid campaign
+                        displayNextCampaign()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error handling campaign became invalid: ${e.message}", e)
+            }
+        }
+    }
+
+
+    fun uiObserver(): LiveData<UIManager> {
+        return _uiManager
+    }
+
+
+    override fun onCleared() {
+        super.onCleared()
+        cancelDuration()
+        cancelInteractivityTimeout()
+
+        // Clean up campaign scheduler
+        try {
+            campaignScheduler.removeValidityChangeListener(validityListener)
+            campaignScheduler.unregisterAllCampaigns()
+            campaignScheduler.stopMonitoring()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error cleaning up campaign scheduler: ${e.message}", e)
+        }
+    }
+
+    fun startSession() {
+        startSignage()
+        registerReceiver()
+        startService()
+
+        // Initialize campaign scheduler
+        try {
+            campaignScheduler.addValidityChangeListener(validityListener)
+            campaignScheduler.startMonitoring()
+            Log.d(TAG, "Campaign scheduler initialized and started")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error initializing campaign scheduler: ${e.message}", e)
+        }
+    }
+
+
+    fun startSignage(fromBroadCast: Boolean = false) {
+        cancelDuration()
+
+        val details = mPref.getString(PREF_DEVICE_DETAILS)
+        val playlistResponseDetails = mPref.getString(PREF_DEVICE_PLAYLIST)
+
+        Log.d(TAG, "startSignage: $playlistResponseDetails")
+
+        if (details.isNullOrEmpty()) {
+            _uiManager.value = UIManager.ConnectingScreen
+            return
+        }
+
+        val data: PlayerModel = Gson().fromJson(details, PlayerModel::class.java)
+
+        if (data.settings != null) {
+           if (!Utils.isFireTVDevice(application)) {
+               Log.i(TAG, "device is not firStick apply settings ....")
+               PlayerSettings.applySettings(data.settings)
+           }
+            data.settings.screen_rotation?.let {
+                val rotation = data.settings.screen_rotation
+              if (!Utils.isFireTVDevice(application)) {
+                  _uiManager.value = UIManager.ApplyRotation(rotation)
+              }
+            }
+        }
+
+        if (!data.paired) {
+            _uiManager.value = UIManager.ShowParingScreen(data.player_code)
+            return
+        }
+
+        val playlistResponse = mPref.getString(PREF_DEVICE_PLAYLIST)
+        Log.d(TAG, "playlist_details $playlistResponse")
+
+        playlistResponse?.let {
+            mPlaylist.parse(playlistResponse)
+            val campaigns = mPlaylist.getCampaignList()
+
+            Log.d(TAG, "total_campaigns: ${campaigns.size}")
+
+            if (campaigns.isEmpty()) {
+                _uiManager.value = UIManager.NoContentScreen
+                // Unregister all campaigns from scheduler
+                try {
+                    campaignScheduler.unregisterAllCampaigns()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error unregistering campaigns: ${e.message}", e)
+                }
+                return
+            }
+
+            // Register all campaigns with the scheduler for monitoring
+            try {
+                campaigns.forEach { campaign ->
+                    campaignScheduler.registerCampaign(campaign)
+                }
+                Log.d(TAG, "Registered ${campaigns.size} campaigns with scheduler")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error registering campaigns with scheduler: ${e.message}", e)
+            }
+
+            val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
+            if (mediaList.isEmpty()) {
+                displayNextCampaign()
+                if (fromBroadCast) verifyWebAppUpdates(campaigns)
+            } else {
+                Log.d(TAG, "mediaList: $mediaList")
+                _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
+            }
+        }
+    }
+
+    private fun startService() {
+        if (MqttClientService.isRunning(application)) return
+
+        val serviceIntent = Intent(application, MqttClientService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            application.startForegroundService(serviceIntent)
+        } else {
+            application.startService(serviceIntent)
+        }
+    }
+
+    private fun verifyWebAppUpdates(campaigns: List<Campaign>) {
+        val mediaList = DownloadHelper.getWebApps(campaigns, application)
+        for (media in mediaList) {
+            val filePath =
+                File(FileUtils.getFilePath(FileUtils.getFileNameFromUrl(media), application))
+            if (filePath.exists()) Log.d(TAG, "${filePath.delete()}")
+        }
+        Log.d(TAG, "verifyWebAppUpdates: ${mediaList.size}")
+       if (mediaList.isNotEmpty()) _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
+    }
+
+    private inner class AppReceiver : BroadcastReceiver() {
+        override fun onReceive(p0: Context?, p1: Intent?) {
+            when (p1?.action) {
+                MQTT_MESSAGE_RECEIVED -> {
+                    startSignage(true)
+                }
+
+                TOUCH_INTERACTIVITY -> {
+                    val touchX = p1.getFloatExtra("touch_x", -1f)
+                    val touchY = p1.getFloatExtra("touch_y", -1f)
+
+                    val interactivityID = p1.getStringExtra("interactivity_id")
+                    checkTouchReceive(touchX, touchY, interactivityID)
+
+                    val keypress = p1.getStringExtra("keypress")
+                    if (!keypress.isNullOrEmpty()) {
+                        handleKeypress(keypress, interactivityID)
+                    }
+                }
+
+                MQTT_MESSAGE_RECEIVED_DELETE_PLAYER -> {
+                    mPlaylist.clearCampaignList()
+                    currentPlayingCampaignId = null
+                    // Unregister all campaigns from scheduler
+                    try {
+                        campaignScheduler.unregisterAllCampaigns()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error unregistering campaigns on delete: ${e.message}", e)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleKeypress(key: String, interactivityID: String?) {
+        Log.d(TAG, "Key press received: $key, interactivityID: $interactivityID")
+        playInteractivity(interactivityID)
+
+    }
+
+    private fun registerReceiver() {
+        val intentFilter = IntentFilter()
+        intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
+        intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
+        intentFilter.addAction(TOUCH_INTERACTIVITY)
+        getInstance(application).registerReceiver(appReceiver, intentFilter)
+
+        val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)
+        application.registerReceiver(networkReceiver, filter)
+    }
+
+    private fun displayNextCampaign() {
+        // Find the next scheduled campaign
+        val scheduledCampaign = findNextScheduledCampaign()
+
+        if (scheduledCampaign == null) {
+            Log.w(TAG, "No scheduled campaigns found")
+            currentPlayingCampaignId = null
+            _uiManager.value = UIManager.NoContentScreen
+            return
+        }
+
+        // Update current playing campaign ID
+        currentPlayingCampaignId = scheduledCampaign.campaign_id
+
+        Log.d(
+            TAG,
+            "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
+        )
+        _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
+        scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
+            Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
+            if (mPlaylist.getCampaignList().size == 1) {
+                setDuration(Int.MAX_VALUE)
+            } else {
+                setDuration(it)
+            }
+        }
+        Log.d(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
+    }
+
+    private fun stopCurrentCampaignGracefully() {
+        try {
+            Log.d(TAG, "Stopping current campaign gracefully")
+
+            // Cancel any ongoing duration timers
+            cancelDuration()
+            cancelInteractivityTimeout()
+
+            currentPlayingCampaignId = null
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping campaign gracefully: ${e.message}", e)
+        }
+    }
+
+    fun isCampaignScheduled(campaign: com.signagex.ai.domain.model.campaign.Campaign?): Boolean {
+        if (campaign == null) {
+            Log.d(TAG, "Campaign is null, not scheduled")
+            return false
+        }
+
+        return try {
+            val isScheduled = restrictionEngine.isCampaignScheduled(campaign.campaign_schedule)
+            Log.d(
+                TAG,
+                "Campaign ${campaign.campaign_id} (${campaign.campaign_name}) scheduled: $isScheduled"
+            )
+            isScheduled
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking campaign schedule: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun findNextScheduledCampaign(): com.signagex.ai.domain.model.campaign.Campaign? {
+        val campaigns = mPlaylist.getCampaignList()
+        if (campaigns.isEmpty()) {
+            Log.d(TAG, "No campaigns available")
+            return null
+        }
+
+        val currentIndex = mPlaylist.getCurrentCampaignIndex()
+        val startIndex = (currentIndex + 1) % campaigns.size
+        var checkedCount = 0
+
+        var index = startIndex
+        while (checkedCount < campaigns.size) {
+            val campaign = campaigns[index]
+            if (isCampaignScheduled(campaign)) {
+                mPlaylist.setCampaignIndex(index)
+                Log.d(TAG, "Found scheduled campaign at index $index: ${campaign.campaign_name}")
+                return campaign
+            }
+            index = (index + 1) % campaigns.size
+            checkedCount++
+        }
+
+        Log.w(TAG, "No scheduled campaigns found after checking all ${campaigns.size} campaigns")
+        return null
+    }
+
+    private fun isCampaignPaused(): Boolean? {
+        val currentCampaign = mPlaylist.getCurrentCampaign()
+        val isPaused = currentCampaign?.is_paused
+        Log.d(TAG, "isCampaignPaused: $isPaused")
+        return isPaused
+    }
+
+
+    private fun currentCampaign() {
+        val currentCampaign = mPlaylist.getCurrentCampaign()
+        Log.d(TAG, "Current campaign !!!! ${currentCampaign?.zones?.size}")
+
+        if (mPlaylist.getCampaignList().size != 1) {
+            val duration = currentCampaign?.campaign_settings?.duration?.toInt()?.times(1000L)
+            Log.d(TAG, "Campaign duration: $duration ms")
+
+            // Start a timer to call enqueueInteractivity after duration
+            if (duration != null) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    checkEnqueuedInteractivity()
+                }, duration)
+            }
+        }
+    }
+
+
+    private fun setDuration(duration: Int) {
+        durationJob?.cancel()
+
+        durationJob = CoroutineScope(Dispatchers.IO).launch {
+            val durationMillis = duration * 1000L
+            delay(durationMillis)
+            withContext(Dispatchers.Main) { displayNextCampaign() }
+            Log.w(TAG, "display next campaign !!!!")
+        }
+    }
+
+
+    private fun checkTouchReceive(touchX: Float, touchY: Float, interactivityID: String?) {
+        if (touchX == -1f || touchY == -1f) return
+        Log.d(TAG, "checkTouchReceive: x=$touchX, y=$touchY, interactivityID=$interactivityID")
+
+        interactivityID?.let { id ->
+            val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
+
+            if (interactivityJson.isNullOrEmpty()) {
+                Log.e(TAG, "Interactivity JSON is null or empty")
+                return
+            }
+            Log.d(TAG, "Interactivity JSON: $interactivityJson")
+
+            val interactivityData =
+                Gson().fromJson(interactivityJson, InteractivityData::class.java)
+
+            if (interactivityData?.interactivity.isNullOrEmpty()) {
+                Log.e(TAG, "Interactivity list is null or empty")
+                return
+            }
+
+            val interactivityObj = interactivityData.interactivity.find { it.id == id }
+
+            if (interactivityObj == null) {
+                Log.e(TAG, "No interactivity found for ID: $id")
+                return
+            }
+
+            if (interactivityObj.triggers.isNullOrEmpty()) {
+                Log.e(TAG, "Triggers list is null or empty for ID: $id")
+                return
+            }
+
+            val triggerType = interactivityObj.triggers.firstOrNull()?.triggerType
+
+            if (triggerType != null) {
+                Log.d(TAG, "Trigger Type: $triggerType")
+                when (triggerType) {
+                    "Play" -> playInteractivity(id)
+                    "Enqueue" -> enqueueInteractivity(id)
+                    "Stop" -> stopInteractivity(id)
+                    "Play and Enqueue" -> playInteractivity(id)
+                    else -> Log.d(TAG, "Unknown triggerType: $triggerType")
+                }
+            } else {
+                Log.e(TAG, "triggerType is null for ID: $id")
+            }
+        }
+    }
+
+
+    private fun playInteractivity(interactivityID: String?) {
+        Log.d(TAG, "playInteractivity: $interactivityID")
+        val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
+        interactivityJson?.let {
+            mPlaylist.handleInteractivity(interactivityJson, interactivityID!!)
+            val campaigns = mPlaylist.getCampaignList()
+
+            interactivityTimeout(interactivityJson)
+
+
+            val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
+            if (mediaList.isEmpty()) {
+                displayNextCampaign()
+            } else {
+                _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
+
+                // Wait for media to download, then play interactivity
+                DownloadHelper.downloadMedia(mediaList) { success ->
+                    if (success) {
+                        Log.d(TAG, "Download complete, playing interactivity...")
+                        displayNextCampaign()
+                    } else {
+                        Log.e(TAG, "Media download failed!")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun interactivityTimeout(json: String) {
+        var showTime = 0
+
+        val interactivity = Gson().fromJson(json, InteractivityData::class.java)
+        showTime += interactivity.interactivity
+            .flatMap { it.triggers }
+            .flatMap { it.content }
+            .flatMap { it.zones }
+            .flatMap { it.mediaItems }
+            .sumOf { it.settings.duration }
+
+        Log.d(TAG, "interactivity timeout : $showTime")
+        startInteractivityTimeout(showTime.toLong())
+    }
+
+    private var interactivityHandler: Handler? = null
+    private var interactivityRunnable: Runnable? = null
+
+    private fun startInteractivityTimeout(showTime: Long) {
+        cancelInteractivityTimeout()
+        interactivityRunnable = Runnable {
+            Log.d(TAG, "interactivity start signage on timeouot")
+
+            startSignage()
+        }
+
+        interactivityHandler = Handler(Looper.getMainLooper())
+        interactivityHandler?.postDelayed(interactivityRunnable!!, showTime * 1000L)
+    }
+
+    private fun cancelInteractivityTimeout() {
+        interactivityRunnable?.let { interactivityHandler?.removeCallbacks(it) }
+    }
+
+    private fun cancelDuration() {
+        durationJob?.cancel()
+    }
+
+    private val interactivityQueue = mutableListOf<String>() // Queue for interactivity items
+
+    private fun startCampaign() {
+        val currentCampaign = mPlaylist.getCurrentCampaign()
+
+        if (currentCampaign != null) {
+            val hasReachedEndTime = try {
+                restrictionEngine.hasReachedEndTime(currentCampaign.campaign_schedule)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error checking end time: ${e.message}", e)
+                false
+            }
+
+            if (hasReachedEndTime) {
+                Log.d(
+                    TAG,
+                    "🎬 Current campaign ${currentCampaign.campaign_id} has reached end time, finding next scheduled campaign"
+                )
+                displayNextCampaign()
+                return
+            }
+
+            if (!isCampaignScheduled(currentCampaign)) {
+                Log.d(TAG, "🎬 Current campaign is not scheduled, finding next scheduled campaign")
+                displayNextCampaign()
+                return
+            }
+        }
+
+        Log.d(
+            TAG,
+            "🎬 Current campaign is displaying: ${currentCampaign?.zones?.size} zones (ID: ${currentCampaign?.campaign_id})"
+        )
+
+        val duration = currentCampaign?.campaign_settings?.duration?.toIntOrNull() ?: 0
+        if (duration > 0) {
+            val durationMillis = duration * 1000L
+            Log.d(
+                TAG,
+                "⏳ Campaign duration: $durationMillis ms. Interactivity will play after this."
+            )
+
+            Handler(Looper.getMainLooper()).postDelayed({
+                Log.d(TAG, "Campaign duration complete! Checking interactivity queue.")
+
+                val stillValid = currentCampaign?.let { isCampaignScheduled(it) } ?: false
+                if (!stillValid) {
+                    Log.d(TAG, "🔄 Campaign became invalid during playback, finding next campaign")
+                    displayNextCampaign()
+                    return@postDelayed
+                }
+
+                if (interactivityQueue.isNotEmpty()) {
+                    Log.d(TAG, "Playing enqueued interactivity after campaign ends.")
+                    playNextFromQueue()
+                } else {
+                    Log.d(TAG, "🔄 No interactivity found, restarting campaign.")
+                    displayNextCampaign()
+                }
+            }, durationMillis)
+        } else {
+            Log.e(TAG, "Campaign duration is missing! Skipping timer.")
+        }
+    }
+
+
+    private fun enqueueInteractivity(interactivityID: String) {
+        interactivityQueue.add(interactivityID)
+        Log.d(
+            TAG,
+            "📥 Enqueued interactivity: $interactivityID. Queue size: ${interactivityQueue.size}"
+        )
+
+        val isCampaignRunning = isCampaignActive()
+
+        if (!isCampaignRunning) {
+            Log.d(TAG, "No active campaign, playing enqueued interactivity now.")
+            playNextFromQueue()
+        } else {
+            val campaignDuration = getCampaignDurationMillis()
+            Log.d(
+                TAG,
+                "🕒 Campaign is still playing. Interactivity will be played after duration: $campaignDuration ms"
+            )
+
+            Handler(Looper.getMainLooper()).postDelayed({
+                Log.d(TAG, "Campaign duration complete! Checking interactivity queue.")
+                if (interactivityQueue.isNotEmpty()) {
+                    playNextFromQueue()
+                } else {
+                    Log.d(TAG, "No interactivity found, restarting campaign.")
+                    startCampaign()
+                }
+            }, campaignDuration)
+        }
+    }
+
+    private fun getCampaignDurationMillis(): Long {
+        val currentCampaign = mPlaylist.getCurrentCampaign()
+        return (currentCampaign?.campaign_settings?.duration?.toIntOrNull() ?: 0) * 1000L
+    }
+
+    private fun isCampaignActive(): Boolean {
+        val currentCampaign = mPlaylist.getCurrentCampaign()
+        return currentCampaign != null && currentCampaign.campaign_settings.duration.toIntOrNull() ?: 0 > 0
+    }
+
+
+    private fun playNextFromQueue() {
+        if (interactivityQueue.isNotEmpty()) {
+            val nextInteractivity = interactivityQueue.removeAt(0)
+            Log.d(TAG, "Playing interactivity: $nextInteractivity")
+
+            playInteractivity(nextInteractivity) // Ensure UI updates properly
+
+            // Get interactivity duration
+            val durationMillis = 10000L // Hardcoded for now, replace with real value
+            Log.d(TAG, "⏳ Interactivity duration: $durationMillis ms")
+
+            Handler(Looper.getMainLooper()).postDelayed({
+                Log.d(TAG, "Interactivity completed. Checking next.")
+
+                if (interactivityQueue.isNotEmpty()) {
+                    playNextFromQueue()
+                } else {
+                    Log.d(TAG, "No more interactivity. Restarting campaign.")
+                    startCampaign()
+                }
+            }, durationMillis)
+        } else {
+            Log.d(TAG, "No enqueued interactivity. Restarting campaign.")
+            startCampaign()
+        }
+    }
+
+
+    private fun checkEnqueuedInteractivity() {
+        if (interactivityQueue.isNotEmpty()) {
+            Log.d(TAG, "▶️ Playing next enqueued interactivity")
+            playNextFromQueue()
+        } else {
+            Log.d(TAG, "⚠️ No enqueued interactivity")
+        }
+    }
+
+    private fun stopInteractivity(interactivityID: String?) {
+        if (interactivityID.isNullOrEmpty()) return
+
+        Log.d(TAG, "🛑 Stopping interactivity for ID: $interactivityID")
+
+        cancelInteractivityTimeout()
+        cancelDuration()
+
+        val isCurrentlyPlaying = interactivityQueue.contains(interactivityID)
+        if (isCurrentlyPlaying) {
+            Log.d(TAG, "🛑 Removing interactivity from queue: $interactivityID")
+            interactivityQueue.remove(interactivityID)
+        }
+
+
+        stopMediaPlayback(interactivityID)
+
+        if (interactivityQueue.isEmpty()) {
+            Log.d(TAG, "🔄 No more interactivity in queue. Restarting campaign.")
+            startCampaign()
+        }
+    }
+
+
+    private fun stopMediaPlayback(interactivityID: String) {
+        Log.d(TAG, "🛑 Stopping media playback for interactivity ID: $interactivityID")
+        startSignage()
+
+
+    }
+
+
+    private fun playAndEnqueue() {
+        // ToDo: Play media and enqueue interactivity
+    }
+
+}

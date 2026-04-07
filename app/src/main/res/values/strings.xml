@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">SignageX AI</string>
+    <string name="dummy_code">1 2 3 4 9 0 0</string>
+
+    <string name="downloading_text">Your content is being downloaded. Thank you for your patience</string>
+    <string name="check_playlist">No scheduled media found, please check your playlist or campaign.</string>
+    <string name="connecting_text">Wifi is still trying to connect, but it’s taking longer than normal.\n
+        Check that your Wifi is on and connected.</string>
+    <string name="accessibility_message">Enable Accessibility for SignageX AI</string>
+    <string name="accessibility_service_description">Accessibility service is used to capture screenshots of the player while playing content.</string>
+
+
+</resources>

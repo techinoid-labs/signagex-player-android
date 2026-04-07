@@ -1,0 +1,46 @@
+package com.signagex.ai.data.mqtt
+
+import org.json.JSONObject
+
+enum class InputAction(val command: String?) {
+    PRESS_BACK("input keyevent 4"), PRESS_HOME("input keyevent 3"),
+
+    SCREEN_ROTATE("settings put system accelerometer_rotation 1"),
+    SEND_TEXT(null), SCROLL(null),
+
+    ACTION_REBOOT("reboot"), ACTION_DELETE(null),
+    ACTION_SETUP_PLAYER(null),
+
+    START_REMOTE_VIEW(null), STOP_REMOTE_VIEW(null),
+    CLICK(null), UNKNOWN(null);
+
+    companion object {
+        fun fromString(action: String): InputAction {
+            return entries.find { it.name.equals(action, ignoreCase = true) } ?: UNKNOWN
+        }
+
+        fun getText(jsonObject: JSONObject): String {
+            val text = jsonObject.getString("message")
+            return "input text \"$text\""
+        }
+
+        fun getClick(jsonObject: JSONObject): String {
+            val x = jsonObject.optDouble("x", -1.0)
+            val y = jsonObject.optDouble("y", -1.0)
+            return "input tap $x $y"
+        }
+
+        fun getScroll(jsonObject: JSONObject): String {
+            val hold = jsonObject.getJSONObject("hold")
+            val release = jsonObject.getJSONObject("release")
+
+            val startX = hold.optDouble("x", -1.0)
+            val startY = hold.optDouble("y", -1.0)
+
+            val endX = release.optDouble("x", -1.0)
+            val endY = release.optDouble("y", -1.0)
+
+            return "input swipe $startX $startY $endX $endY"
+        }
+    }
+}

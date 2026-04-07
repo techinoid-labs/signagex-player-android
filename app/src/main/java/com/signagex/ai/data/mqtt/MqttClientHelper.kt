@@ -1,0 +1,330 @@
+package com.signagex.ai.data.mqtt
+
+import android.content.Context
+import android.util.Log
+import com.somsakelect.android.mqtt.MqttAndroidClient
+import org.eclipse.paho.client.mqttv3.IMqttActionListener
+import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
+import org.eclipse.paho.client.mqttv3.IMqttToken
+import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
+import org.eclipse.paho.client.mqttv3.MqttClient.generateClientId
+import org.eclipse.paho.client.mqttv3.MqttConnectOptions
+import org.eclipse.paho.client.mqttv3.MqttException
+import org.eclipse.paho.client.mqttv3.MqttMessage
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
+import org.json.JSONObject
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class MqttClientHelper @Inject constructor(private val context: Context) {
+    private var client: MqttAndroidClient? = null
+    private var isConnected = false
+
+    private var totalConnectedTime = 0L
+    private var successRequests = 0
+    private var failedRequests = 0
+    private val appStartTime = System.currentTimeMillis()
+
+    // To keep track of connection events
+    private var timeConnectedStart = 0L
+
+
+    fun connect(
+        onConnected: () -> Unit,
+        onConnectionLost: (Any?) -> Unit,
+        onMessageReceived: (String, String) -> Unit,
+        topic: String,
+    ) {
+        try {
+            client = MqttAndroidClient(context, BROKER_URL, generateClientId(), MemoryPersistence())
+
+            val connectOptions = MqttConnectOptions().apply {
+                isCleanSession = true
+                isAutomaticReconnect = true
+
+                // Define LWT message for when the device goes offline unexpectedly
+                val jsonObject = JSONObject()
+                jsonObject.put("status", "offline")
+                setWill(topic.plus("/player_status"), jsonObject.toString().toByteArray(), 1, true)
+            }
+
+            client?.setCallback(object : MqttCallbackExtended {
+                override fun connectComplete(reconnect: Boolean, serverURI: String?) {
+                    Log.d(TAG, "Connection complete. Reconnected: $reconnect")
+
+                    // Update connection status
+                    isConnected = true
+
+                    val jsonObject = JSONObject()
+                    jsonObject.put("status", "online")
+                    publish(topic.plus("/player_status"), jsonObject.toString())
+
+                    // Callback when connected
+                    onConnected()
+
+                    // Update the connection start time
+                    timeConnectedStart = System.currentTimeMillis()
+                }
+
+                override fun connectionLost(cause: Throwable?) {
+                    Log.d(TAG, "Connection lost", cause)
+
+                    // Calculate total connection time
+                    totalConnectedTime += System.currentTimeMillis() - timeConnectedStart
+                    isConnected = false
+                    onConnectionLost(cause)
+                }
+
+                override fun messageArrived(topic: String?, message: MqttMessage?) {
+                    Log.d(TAG, "Message arrived from topic: $topic, message: ${message.toString()}")
+                    onMessageReceived(topic!!, message.toString())
+                }
+
+                override fun deliveryComplete(token: IMqttDeliveryToken?) {
+                    Log.d(TAG, "Message delivered to topic: ${token?.topics?.joinToString()}")
+                    successRequests++ // Increment success requests on successful delivery
+                }
+            })
+
+
+            client?.connect(connectOptions, null, object : IMqttActionListener {
+                override fun onSuccess(asyncActionToken: IMqttToken) {
+                    Log.d(TAG, "Connected to broker: ${asyncActionToken.client.clientId}")
+                }
+
+                override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    Log.e(
+                        TAG,
+                        "Failed to connect to broker: ${asyncActionToken.client.clientId}",
+                        exception
+                    )
+                }
+            })
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+        }
+    }
+
+    fun disconnect(onDisconnected: () -> Unit, onFailed: () -> Unit) {
+        try {
+            client?.disconnect(null, object : IMqttActionListener {
+                override fun onSuccess(asyncActionToken: IMqttToken) {
+                    isConnected = false
+                    Log.d(TAG, "Disconnected from broker")
+                    onDisconnected()
+                }
+
+                override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    Log.e(TAG, "Failed to disconnect from broker", exception)
+                    onFailed()
+                }
+            })
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+        }
+    }
+
+    fun isConnected(): Boolean {
+        return isConnected
+    }
+
+    fun publish(topic: String, message: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
+        try {
+            if (isConnected && client != null) {
+                val mqttMessage = MqttMessage(message.toByteArray())
+                client?.publish(topic,
+                    mqttMessage.payload,
+                    1,
+                    true,
+                    null,
+                    object : IMqttActionListener {
+                        override fun onSuccess(asyncActionToken: IMqttToken) {
+                            Log.d(TAG, "Message published to topic: $topic")
+                            onSuccess()
+                        }
+
+                        override fun onFailure(
+                            asyncActionToken: IMqttToken,
+                            exception: Throwable?,
+                        ) {
+                            Log.e(TAG, "Failed to publish message to topic: $topic", exception)
+                            onFailed()
+                        }
+                    })
+            } else {
+                Log.d(TAG, "Client is not connected")
+            }
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+        }
+    }
+
+    fun publish(topic: String, message: String) {
+        try {
+            if (isConnected && client != null) {
+                val mqttMessage = MqttMessage(message.toByteArray())
+                client?.publish(topic,
+                    mqttMessage.payload,
+                    1,
+                    true,
+                    null,
+                    object : IMqttActionListener {
+                        override fun onSuccess(asyncActionToken: IMqttToken) {
+                            Log.d(TAG, "Message published to topic: $topic")
+                            successRequests++
+                        }
+
+                        override fun onFailure(
+                            asyncActionToken: IMqttToken,
+                            exception: Throwable?,
+                        ) {
+                            Log.e(TAG, "Failed to publish message to topic: $topic", exception)
+                        }
+                    })
+            } else {
+                Log.d(TAG, "Client is not connected")
+            }
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+            failedRequests++
+        }
+    }
+
+    fun publishScreenshot(topic: String, base64: String) {
+        try {
+            val jsonObject = JSONObject().apply {
+                put("action", "image")
+                put("img_url", base64)
+                put("sender", "android")
+            }
+
+            val validTopic = topic.plus("/remote")
+            Log.d(TAG, "validTopic $validTopic")
+            client?.publish(
+                validTopic,
+                MqttMessage(jsonObject.toString().toByteArray(Charsets.UTF_8))
+            )
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+        }
+    }
+
+
+    fun subscribe(
+        topic: String,
+        onSuccess: () -> Unit,
+        onFailed: () -> Unit,
+        qos: Int = 1, // Default QoS is set to 1
+    ) {
+        try {
+            if (isConnected && client != null) {
+                // Subscribe with the topic and QoS level
+                client?.subscribe("$topic/#", qos, null, object : IMqttActionListener {
+                    override fun onSuccess(asyncActionToken: IMqttToken) {
+                        Log.d(TAG, "Successfully subscribed to topic: $topic")
+                        onSuccess()
+                        successRequests++  // Increment success requests
+                    }
+
+                    override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                        Log.e(TAG, "Failed to subscribe to topic: $topic", exception)
+                        onFailed()
+                        failedRequests++  // Increment failed requests
+                    }
+                })
+            } else {
+                Log.d(TAG, "Client is not connected. Cannot subscribe to topic: $topic")
+            }
+        } catch (e: MqttException) {
+            Log.e(TAG, "Error during MQTT subscription", e)
+            failedRequests++  // Increment failed requests
+            onFailed()  // Trigger failure callback in case of exception
+        }
+    }
+
+
+    fun isSubscribed(topic: String): Boolean {
+        return topic.contains(topic)
+    }
+
+    fun unsubscribe(topic: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
+        try {
+            if (isConnected && client != null) {
+                client?.unsubscribe(topic, null, object : IMqttActionListener {
+                    override fun onSuccess(asyncActionToken: IMqttToken) {
+                        Log.d(TAG, "Unsubscribed from topic: $topic")
+                        onSuccess()
+                    }
+
+                    override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                        Log.e(TAG, "Failed to unsubscribe from topic: $topic", exception)
+                        onFailed()
+                        failedRequests++
+                    }
+                })
+            } else {
+                Log.d(TAG, "Client is not connected")
+            }
+        } catch (e: MqttException) {
+            Log.e(TAG, "MQTT exception", e)
+            failedRequests++
+        }
+    }
+
+    fun getMqttStats(): Map<String, Any> {
+        val now = System.currentTimeMillis()
+        val totalRunTime = now - appStartTime  // Total app runtime
+        val connectedDuration =
+            totalConnectedTime + if (isConnected) (now - timeConnectedStart) else 0
+        val timeConnectedPercent = if (totalRunTime > 0) {
+            (connectedDuration * 100 / totalRunTime).toInt()
+        } else 0
+
+        // Log the stats for debugging
+        Log.d(
+            TAG,
+            "Mqtt stats: success_requests=${getSuccessRequests()}, failed_requests=${getFailedRequests()} time_connected_percent=${getTimeConnectedPercent()}"
+        )
+
+        // Return only the three desired stats
+        return mapOf(
+            "success_requests" to getSuccessRequests(),
+            "failed_requests" to failedRequests,
+            "time_connected_percent" to getTimeConnectedPercent()
+        )
+    }
+
+    // Function to get the success requests count
+    fun getSuccessRequests(): Int {
+        return successRequests
+    }
+
+    // Function to get the failed requests count
+    fun getFailedRequests(): Int {
+        return failedRequests
+    }
+
+    // Function to get the time connected percentage
+    fun getTimeConnectedPercent(): Int {
+        val now = System.currentTimeMillis()
+        val totalRunTime = now - appStartTime  // Total app runtime
+        val connectedDuration =
+            totalConnectedTime + if (isConnected) (now - timeConnectedStart) else 0
+        return if (totalRunTime > 0) {
+            (connectedDuration * 100 / totalRunTime).toInt()
+        } else {
+            0
+        }
+    }
+
+
+    companion object {
+        private const val TAG = "MqttClientHelper"
+
+        //        private val BROKER_URL = "tcp://norwinsol@broker.emqx.io:1883"
+//        private val BROKER_URL = "tcp://159.223.51.165:1883"
+//        private val BROKER_URL = "wss://api.norwinsol.com:8084/mqtt"
+        private val BROKER_URL = "ws://104.248.149.55:8083/mqtt"
+    }
+}
