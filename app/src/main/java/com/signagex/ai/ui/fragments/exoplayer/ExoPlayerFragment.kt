@@ -85,7 +85,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
             mExoPlayer.prepare()
             mExoPlayer.play()
 
-            mediaData.settings.volume.let { setVolumeForExoPlayer(it) }
+            mediaData.settings?.volume?.let { setVolumeForExoPlayer(it) }
         }
     }
 

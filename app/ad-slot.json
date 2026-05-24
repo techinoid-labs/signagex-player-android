@@ -1,0 +1,244 @@
+{
+  "action": "publish_campaign",
+  "sender": "signagex_web",
+  "data": {
+    "success": true,
+    "message": "Ad campaign update republished",
+    "playerCampaigns": [
+      {
+        "playback_type": "campaign",
+        "campaign_id": "2a3295d5-29d7-49ad-8b4f-db188a40901a",
+        "campaign_name": "New Demo Campaign for Ads",
+        "is_paused": false,
+        "resolution": {
+          "width": 1280,
+          "height": 720
+        },
+        "campaign_schedule": {
+          "always_play": true,
+          "restrictions": []
+        },
+        "campaign_settings": {
+          "transition": "no-transition",
+          "duration": 20,
+          "loop": true
+        },
+        "zones": [
+          {
+            "id": 1,
+            "x": 0,
+            "y": 0,
+            "width": 635,
+            "height": 720,
+            "mediaItems": [
+              {
+                "id": "zone1_adslot1",
+                "mediaType": "ad_slot",
+                "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/4cf38c56-9ec7-472d-b5e0-cd4b20b3b0aa-b2fa4fe4-3eeb-4e6d-b667-dce5d5817c72-tree-736885_640.jpg",
+                "content_media_type": "image/jpeg",
+                "settings": {
+                  "duration": 15
+                },
+                "schedule": {
+                  "always_play": true
+                },
+                "ad_slot": {
+                  "slot_timeline_id": "93dd36b9-0760-4a76-8e55-bc9485ac0c39",
+                  "ad_zone_id": "550e8400-e29b-41d4-a716-446655440000",
+                  "ad_campaign_id": "bbf0e089-d72b-484b-817a-410939fc4f41",
+                  "ad_campaign_item_id": "af833ba7-4b2f-4190-a84f-fff9c39fb8a9",
+                  "status": "live",
+                  "flight_status": "live",
+                  "start_date": "2026-05-20",
+                  "end_date": "2026-05-28",
+                  "start_time": "01:00:00",
+                  "end_time": "16:00:00",
+                  "skip_playback": false,
+                  "schedule": {
+                    "enabled": true,
+                    "dayparts": [
+                      "morning",
+                      "afternoon",
+                      "night"
+                    ],
+                    "allocation": {
+                      "per_time_frame": [
+                        {
+                          "time_frame": "morning",
+                          "used_seconds": 450,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21150,
+                          "requested_seconds": 450
+                        },
+                        {
+                          "time_frame": "afternoon",
+                          "used_seconds": 450,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21150,
+                          "requested_seconds": 450
+                        },
+                        {
+                          "time_frame": "night",
+                          "used_seconds": 450,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21150,
+                          "requested_seconds": 450
+                        }
+                      ],
+                      "overall_used_seconds": 1350,
+                      "overall_total_seconds": 64800,
+                      "overall_remaining_seconds": 63450
+                    },
+                    "time_frames": [
+                      "morning",
+                      "afternoon",
+                      "night"
+                    ],
+                    "ad_duration_seconds": 15
+                  },
+                  "frequency_cap": {
+                    "per_time_frame": {
+                      "night": 5,
+                      "evening": 0,
+                      "morning": 5,
+                      "afternoon": 5
+                    }
+                  },
+                  "items": [
+                    {
+                      "ad_campaign_item_id": "af833ba7-4b2f-4190-a84f-fff9c39fb8a9",
+                      "sort_order": 0,
+                      "duration_seconds": 15,
+                      "item_kind": "content",
+                      "content_id": "51ce3cc1-435e-4837-a6c9-1d0c92527fc5",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/4cf38c56-9ec7-472d-b5e0-cd4b20b3b0aa-b2fa4fe4-3eeb-4e6d-b667-dce5d5817c72-tree-736885_640.jpg"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "zone1_media2",
+                "mediaType": "image/jpeg",
+                "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/4cf38c56-9ec7-472d-b5e0-cd4b20b3b0aa-d53e1f9b-179d-4b71-9c23-41f7aff5d1d4-images (3).jfif",
+                "settings": {
+                  "duration": 5
+                },
+                "schedule": {
+                  "always_play": true,
+                  "restrictions": []
+                }
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "x": 633,
+            "y": 0,
+            "width": 647,
+            "height": 720,
+            "mediaItems": [
+              {
+                "id": "zone2_adslot1",
+                "mediaType": "ad_slot",
+                "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/4cf38c56-9ec7-472d-b5e0-cd4b20b3b0aa-b2fa4fe4-3eeb-4e6d-b667-dce5d5817c72-tree-736885_640.jpg",
+                "content_media_type": "image/jpeg",
+                "settings": {
+                  "duration": 5
+                },
+                "schedule": {
+                  "always_play": true
+                },
+                "ad_slot": {
+                  "slot_timeline_id": "b0cb8be8-d422-48c9-b76b-5c5b8f1655a6",
+                  "ad_zone_id": "550e8400-e29b-41d4-a716-446655440000",
+                  "ad_campaign_id": "bbf0e089-d72b-484b-817a-410939fc4f41",
+                  "ad_campaign_item_id": "4e7a4188-6f82-4c68-b340-2baf3b8472c1",
+                  "status": "live",
+                  "flight_status": "live",
+                  "start_date": "2026-05-20",
+                  "end_date": "2026-05-28",
+                  "start_time": "01:00:00",
+                  "end_time": "16:00:00",
+                  "skip_playback": false,
+                  "schedule": {
+                    "enabled": true,
+                    "dayparts": [
+                      "night",
+                      "morning",
+                      "afternoon"
+                    ],
+                    "allocation": {
+                      "per_time_frame": [
+                        {
+                          "time_frame": "night",
+                          "used_seconds": 600,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21000,
+                          "requested_seconds": 150
+                        },
+                        {
+                          "time_frame": "morning",
+                          "used_seconds": 600,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21000,
+                          "requested_seconds": 150
+                        },
+                        {
+                          "time_frame": "afternoon",
+                          "used_seconds": 600,
+                          "total_seconds": 21600,
+                          "remaining_seconds": 21000,
+                          "requested_seconds": 150
+                        }
+                      ],
+                      "overall_used_seconds": 1800,
+                      "overall_total_seconds": 64800,
+                      "overall_remaining_seconds": 63000
+                    },
+                    "time_frames": [
+                      "night",
+                      "morning",
+                      "afternoon"
+                    ],
+                    "ad_duration_seconds": 5
+                  },
+                  "frequency_cap": {
+                    "per_time_frame": {
+                      "night": 5,
+                      "evening": 0,
+                      "morning": 5,
+                      "afternoon": 5
+                    }
+                  },
+                  "items": [
+                    {
+                      "ad_campaign_item_id": "4e7a4188-6f82-4c68-b340-2baf3b8472c1",
+                      "sort_order": 1,
+                      "duration_seconds": 5,
+                      "item_kind": "content",
+                      "content_id": "400aa80b-bece-4397-8270-3a6d5daf8902",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/4cf38c56-9ec7-472d-b5e0-cd4b20b3b0aa-b2fa4fe4-3eeb-4e6d-b667-dce5d5817c72-tree-736885_640.jpg"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "zone2_media2_webapp",
+                "mediaType": "web_app_instance",
+                "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/3b7b55f6-3ccb-4d10-82e7-4e98b22f42d0",
+                "settings": {
+                  "duration": 15
+                },
+                "schedule": {
+                  "always_play": true
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

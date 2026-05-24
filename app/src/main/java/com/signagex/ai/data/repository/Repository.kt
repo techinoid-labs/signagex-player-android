@@ -15,7 +15,8 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 object Repository {
-    private const val BASE_URL = "https://signagexai.com/v1/"
+//    private const val BASE_URL = "https://signagexai.com/v1/"
+    private const val BASE_URL = "https://stage.signagexai.com/v1/"
 //        private const val BASE_URL = " https://8158-182-191-68-159.ngrok-free.app/"
     private val retrofitInstance: Retrofit by lazy {
         val gson = GsonBuilder().setLenient().create()

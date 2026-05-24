@@ -1,5 +1,6 @@
 package com.signagex.ai.domain.model.common
 
+import com.signagex.ai.adslot.model.AdSlotPayload
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import java.io.Serializable
 
@@ -31,12 +32,14 @@ data class Playback(
 
 
 data class MediaItem(
-    val settings: Settings,
-    val schedule: Schedule,
+    val settings: Settings? = null,
+    val schedule: Schedule? = null,
     var mediaType: String,
     val mediaUrl: String,
-    val zones: List<CampaignZone>,
+    val zones: List<CampaignZone>? = null,
     val id: String,
+    val content_media_type: String? = null,
+    val ad_slot: AdSlotPayload? = null,
 ) : Serializable
 
 data class Settings(

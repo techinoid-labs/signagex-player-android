@@ -176,12 +176,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             stopLogSendingTimerCoroutine()
             mediaProjectionApi?.stop()
         } catch (e: Exception) {
-            Log.e(TAG, "Error stopping log sending timer: ${e.message}", e)
+            Log.i(TAG, "Error stopping log sending timer: ${e.message}", e)
         }
         try {
             resourceUsageCollector?.cleanup()
         } catch (e: Exception) {
-            Log.e(TAG, "Error cleaning up resource collector: ${e.message}", e)
+            Log.i(TAG, "Error cleaning up resource collector: ${e.message}", e)
         }
     }
 
@@ -306,7 +306,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         asyncScope.launch {
             getBitmapFlow().collect { bitmap ->
-                Log.d(TAG, "bitmap received --- $bitmap")
+                Log.i(TAG, "bitmap received --- $bitmap")
                 val topic = mPref.getString(PREF_DEVICE_CODE)
                 val base64 = screenCaptureManager.convertBitmapToBase64(bitmap, 2)
                 base64?.let { image ->
@@ -355,13 +355,13 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         mqttClientHelper.unsubscribe(topic, onSuccess = {
             mqttClientHelper.disconnect(onDisconnected = {
-                Log.d(TAG, "client disconnected successfully")
+                Log.i(TAG, "client disconnected successfully")
                 createSession()
             }, onFailed = {
-                Log.d(TAG, "failed to disconnect client")
+                Log.i(TAG, "failed to disconnect client")
             })
         }, onFailed = {
-            Log.d(TAG, "failed to unsubscribe")
+            Log.i(TAG, "failed to unsubscribe")
         })
     }
 
@@ -392,7 +392,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
                     try {
                         if (mqttClientHelper.isConnected()) sendResourceUsageToMqtt(topic)
-                        Log.d(TAG, "Resources send successfully to $topic")
+                        Log.i(TAG, "Resources send successfully to $topic")
                     } catch (e: Exception) {
                         Log.e(TAG, "Error in resource usage collection cycle: ${e.message}", e)
                     }
@@ -458,7 +458,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         val jsonArray = PlayerInformation(this).getListOfMacAddresses()
         val jsonString = jsonArray.toString()
 
-        Log.d(TAG, "mac-address: $jsonString")
+        Log.i(TAG, "mac-address: $jsonString")
         Log.d("JSON", jsonArray.toString())
 
         return RequestBody.create(
@@ -491,7 +491,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 mPref.putString(PREF_DEVICE_DETAILS, Gson().toJson(it))
                 sendBroadCast()
                 it.player_code.let { code -> createMqttConnection(code) }
-                Log.i(TAG, "player code ${it.player_code}")
+                Log.i(TAG, "API response received ...! ${result.body()}")
             }
 
             Log.d(TAG, "postPlayerConnection Api response ${result?.body()}")

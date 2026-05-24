@@ -46,7 +46,7 @@ class ImageFragment : BaseFragment() {
 
                 imageView.scaleType = ImageView.ScaleType.FIT_XY
 
-                val stickerUrl = mediaData.settings.remoteSrc ?: mediaData.mediaUrl
+                val stickerUrl = mediaData.settings?.remoteSrc ?: mediaData.mediaUrl
                 if (stickerUrl.isNullOrBlank()) {
                     Log.w(TAG, "Sticker URL is null or blank")
                     return
@@ -61,12 +61,12 @@ class ImageFragment : BaseFragment() {
                     }
                 }
 
-                mediaData.settings.rotation?.let { rotation ->
+                mediaData.settings?.rotation?.let { rotation ->
                     Log.d(TAG, "Applying sticker rotation: $rotation degrees")
                     imageView.rotation = rotation.toFloat()
                 }
 
-                applyTransition(imageView, mediaData.settings.transition)
+                applyTransition(imageView, mediaData.settings?.transition)
             } else if (mediaData.mediaType == FragmentFactory.IMAGE_SVG) {
                 Log.d(TAG, "loading svgs ....")
                 
@@ -80,7 +80,7 @@ class ImageFragment : BaseFragment() {
 
                 val url = getFilePath(mediaData.mediaUrl, requireActivity())
                 Glide.with(this).load(url).into(imageView)
-                applyTransition(imageView, mediaData.settings.transition)
+                applyTransition(imageView, mediaData.settings?.transition)
             }
         }
     }

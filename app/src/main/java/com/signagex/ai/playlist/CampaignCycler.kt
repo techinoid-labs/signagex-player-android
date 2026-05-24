@@ -135,9 +135,9 @@ class CampaignCycler {
                     content.zones.flatMap { zone ->
                         zone.mediaItems.map { mediaItem ->
                             CampaignSettings(
-                                transition = mediaItem.settings.transition ?: "",
-                                duration = (mediaItem.settings.duration ?: "").toString(),
-                                loop = mediaItem.settings.loop ?: false
+                                transition = mediaItem.settings?.transition ?: "",
+                                duration = (mediaItem.settings?.duration ?: 0).toString(),
+                                loop = mediaItem.settings?.loop ?: false
                             )
                         } ?: emptyList()
                     } ?: emptyList()

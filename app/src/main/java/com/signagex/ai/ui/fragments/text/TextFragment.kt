@@ -33,7 +33,10 @@ class TextFragment : BaseFragment() {
     private fun loadText() {
         media?.let { mediaData ->
             try {
-                val settings = mediaData.settings
+                val settings = mediaData.settings ?: run {
+                    Log.w(TAG, "Text media missing settings: ${mediaData.id}")
+                    return@let
+                }
 
                 applyTextStyles(textView, settings)
                 textView?.text = settings.text

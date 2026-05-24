@@ -81,7 +81,7 @@ class PlayerViewModel @Inject constructor(
     private val validityListener = object : CampaignScheduler.CampaignValidityListener {
         override fun onCampaignBecameValid(campaign: com.signagex.ai.domain.model.campaign.Campaign) {
             try {
-                Log.d(
+                Log.i(
                     TAG,
                     "Campaign ${campaign.campaign_id} became valid - checking if should start playback"
                 )
@@ -89,7 +89,7 @@ class PlayerViewModel @Inject constructor(
                 // If no campaign is currently playing, start this one
                 val currentCampaign = mPlaylist.getCurrentCampaign()
                 if (currentCampaign == null || currentPlayingCampaignId == null) {
-                    Log.d(
+                    Log.i(
                         TAG,
                         "No campaign currently playing, starting valid campaign ${campaign.campaign_id}"
                     )
@@ -114,7 +114,7 @@ class PlayerViewModel @Inject constructor(
             reason: String,
         ) {
             try {
-                Log.d(TAG, "Campaign ${campaign.campaign_id} became invalid (reason: $reason)")
+                Log.i(TAG, "Campaign ${campaign.campaign_id} became invalid (reason: $reason)")
 
                 // If this is the currently playing campaign, stop it
                 if (currentPlayingCampaignId == campaign.campaign_id) {
@@ -164,7 +164,7 @@ class PlayerViewModel @Inject constructor(
         try {
             campaignScheduler.addValidityChangeListener(validityListener)
             campaignScheduler.startMonitoring()
-            Log.d(TAG, "Campaign scheduler initialized and started")
+            Log.i(TAG, "Campaign scheduler initialized and started")
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing campaign scheduler: ${e.message}", e)
         }
@@ -177,7 +177,7 @@ class PlayerViewModel @Inject constructor(
         val details = mPref.getString(PREF_DEVICE_DETAILS)
         val playlistResponseDetails = mPref.getString(PREF_DEVICE_PLAYLIST)
 
-        Log.d(TAG, "startSignage: $playlistResponseDetails")
+        Log.i(TAG, "startSignage: $playlistResponseDetails")
 
         if (details.isNullOrEmpty()) {
             _uiManager.value = UIManager.ConnectingScreen
@@ -263,7 +263,7 @@ class PlayerViewModel @Inject constructor(
                 File(FileUtils.getFilePath(FileUtils.getFileNameFromUrl(media), application))
             if (filePath.exists()) Log.d(TAG, "${filePath.delete()}")
         }
-        Log.d(TAG, "verifyWebAppUpdates: ${mediaList.size}")
+        Log.i(TAG, "verifyWebAppUpdates: ${mediaList.size}")
        if (mediaList.isNotEmpty()) _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
     }
 
@@ -332,7 +332,7 @@ class PlayerViewModel @Inject constructor(
         // Update current playing campaign ID
         currentPlayingCampaignId = scheduledCampaign.campaign_id
 
-        Log.d(
+        Log.i(
             TAG,
             "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
         )
@@ -345,12 +345,12 @@ class PlayerViewModel @Inject constructor(
                 setDuration(it)
             }
         }
-        Log.d(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
+        Log.i(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
     }
 
     private fun stopCurrentCampaignGracefully() {
         try {
-            Log.d(TAG, "Stopping current campaign gracefully")
+            Log.i(TAG, "Stopping current campaign gracefully")
 
             // Cancel any ongoing duration timers
             cancelDuration()
@@ -371,7 +371,7 @@ class PlayerViewModel @Inject constructor(
 
         return try {
             val isScheduled = restrictionEngine.isCampaignScheduled(campaign.campaign_schedule)
-            Log.d(
+            Log.i(
                 TAG,
                 "Campaign ${campaign.campaign_id} (${campaign.campaign_name}) scheduled: $isScheduled"
             )
@@ -536,7 +536,7 @@ class PlayerViewModel @Inject constructor(
             .flatMap { it.content }
             .flatMap { it.zones }
             .flatMap { it.mediaItems }
-            .sumOf { it.settings.duration }
+            .sumOf { it.settings?.duration ?: 0 }
 
         Log.d(TAG, "interactivity timeout : $showTime")
         startInteractivityTimeout(showTime.toLong())
@@ -579,7 +579,7 @@ class PlayerViewModel @Inject constructor(
             }
 
             if (hasReachedEndTime) {
-                Log.d(
+                Log.i(
                     TAG,
                     "🎬 Current campaign ${currentCampaign.campaign_id} has reached end time, finding next scheduled campaign"
                 )
@@ -594,7 +594,7 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-        Log.d(
+        Log.i(
             TAG,
             "🎬 Current campaign is displaying: ${currentCampaign?.zones?.size} zones (ID: ${currentCampaign?.campaign_id})"
         )
@@ -633,7 +633,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun enqueueInteractivity(interactivityID: String) {
         interactivityQueue.add(interactivityID)
-        Log.d(
+        Log.i(
             TAG,
             "📥 Enqueued interactivity: $interactivityID. Queue size: ${interactivityQueue.size}"
         )

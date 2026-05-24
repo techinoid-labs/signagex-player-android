@@ -5,6 +5,7 @@ import android.util.Log
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.FragmentFactory.MEDIA_TYPE_CAMPAIGN
 import com.signagex.ai.FragmentFactory.NESTED_CAMPAIGN
+import com.signagex.ai.adslot.playback.AdSlotDownloadExtension
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.utils.FileUtils
@@ -42,6 +43,9 @@ object DownloadHelper {
 
     private fun filterZones(campaignZone: List<CampaignZone>, context: Context) {
         try {
+            AdSlotDownloadExtension.collectDownloadUrls(campaignZone).forEach { url ->
+                if (hasDownloadable(context, url)) downloadableMediaSet.add(url)
+            }
             for (zone in campaignZone) {
                 Log.d("DownloadHelper", "filterZones: $zone")
                 for (media in zone.mediaItems) {

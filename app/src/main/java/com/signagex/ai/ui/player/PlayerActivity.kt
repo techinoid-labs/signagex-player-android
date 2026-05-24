@@ -137,7 +137,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
 
+    private var currentCampaignId: String? = null
+
     private fun displayMedia(campaign: Campaign) {
+        currentCampaignId = campaign.campaign_id
         removeAllFragments(supportFragmentManager)
         frameLayout.removeAllViews()
 
@@ -158,7 +161,7 @@ class PlayerActivity : AppCompatActivity() {
                 val layout = createLayout(zone, campaign.resolution, this)
 
                 frameLayout.addView(layout)
-                loadZoneFragment(ZoneFragment.newInstance(zone), layout.id)
+                loadZoneFragment(ZoneFragment.newInstance(zone, campaign.campaign_id), layout.id)
             }
         }
 
@@ -174,7 +177,8 @@ class PlayerActivity : AppCompatActivity() {
 
     fun loadZoneFragment(zone: CampaignZone, id: Int) {
         Log.d("PlayerActivity", "loadZoneFragment: ${zone.width}")
-        val fragment = ZoneFragment.newInstance(zone)
+        val campaignId = currentCampaignId.orEmpty()
+        val fragment = ZoneFragment.newInstance(zone, campaignId)
         loadZoneFragment(fragment, id)
     }
 
