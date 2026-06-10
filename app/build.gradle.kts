@@ -20,6 +20,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "environment"
+
+    productFlavors {
+        create("production") {
+            dimension = "environment"
+            buildConfigField("String", "BASE_URL", "\"https://signagexai.com/v1/\"")
+        }
+        create("staging") {
+            dimension = "environment"
+            buildConfigField("String", "BASE_URL", "\"https://stage.signagexai.com/v1/\"")
+        }
+    }
+
     signingConfigs {
         create("release") {
             storeFile = file("installation/keystore_1.jks")
@@ -84,7 +101,8 @@ android.applicationVariants.all {
     variant.outputs.all {
         val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
         val versionName = variant.versionName
-        output.outputFileName = "signagex-ai-${versionName}.apk"
+        val flavor = variant.flavorName
+        output.outputFileName = "signagex-ai-${flavor}-${versionName}.apk"
     }
 }
 

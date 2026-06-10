@@ -1,8 +1,8 @@
 package com.signagex.ai.data.repository
 
 import android.annotation.SuppressLint
-import android.util.Log
 import com.google.gson.GsonBuilder
+import com.signagex.ai.BuildConfig
 import com.signagex.ai.data.remote.ApiService
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -15,9 +15,6 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 object Repository {
-//    private const val BASE_URL = "https://signagexai.com/v1/"
-    private const val BASE_URL = "https://stage.signagexai.com/v1/"
-//        private const val BASE_URL = " https://8158-182-191-68-159.ngrok-free.app/"
     private val retrofitInstance: Retrofit by lazy {
         val gson = GsonBuilder().setLenient().create()
 
@@ -45,7 +42,7 @@ object Repository {
             .build()
 
         Retrofit.Builder()
-            .baseUrl(BASE_URL)
+            .baseUrl(BuildConfig.BASE_URL)
             .addConverterFactory(GsonConverterFactory.create(gson))
             .client(client)
             .build()

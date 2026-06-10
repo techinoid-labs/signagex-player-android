@@ -61,6 +61,54 @@ data class Settings(
     // Sticker-specific fields (optional, only present for sticker media)
     val remoteSrc: String? = null,
     val rotation: Int? = null,
+    // Composition data (only present for composition media type)
+    val composition: CompositionData? = null,
+) : Serializable
+
+data class CompositionData(
+    val id: String,
+    val name: String,
+    val width: String,
+    val height: String,
+    val org_id: String? = null,
+    val objects: List<CompositionObject> = emptyList(),
+) : Serializable
+
+data class CompositionObject(
+    val id: String,
+    val type: String,
+    val name: String? = null,
+    val x: String,
+    val y: String,
+    val width: String,
+    val height: String,
+    val properties: CompositionObjectProperties? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+) : Serializable
+
+data class CompositionObjectProperties(
+    // Image / content
+    val download_url: String? = null,
+    val kind: String? = null,
+    val content_id: String? = null,
+    // Web-app iframe
+    val iframeSrc: String? = null,
+    val shadowBlur: Int? = null,
+    // Text
+    val text: String? = null,
+    val fontSize: Int? = null,
+    val fontFamily: String? = null,
+    val strokeWidth: Int? = null,
+    val fill: String? = null,
+    val html: String? = null,
+    // Shape
+    val stroke: String? = null,
+    val sides: Int? = null,
+    val cornerRadius: Int? = null,
+    val rotation: Int? = null,
+    // Sticker
+    val remoteSrc: String? = null,
 ) : Serializable
 
 data class Schedule(

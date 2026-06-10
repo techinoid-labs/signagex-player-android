@@ -74,19 +74,6 @@ class AdSlotScheduleEvaluator @Inject constructor(
             return false
         }
 
-        val baselineRemaining = playCounterStore.getRemainingSeconds(slot.slot_timeline_id, daypart)
-        val consumed = playCounterStore.getConsumedSeconds(slot.slot_timeline_id, daypart)
-        val effectiveRemaining = if (baselineRemaining == Int.MAX_VALUE) {
-            playCounterStore.findAllocation(slot, daypart)?.remaining_seconds ?: Int.MAX_VALUE
-        } else {
-            baselineRemaining - consumed
-        }
-
-        if (effectiveRemaining < adDuration) {
-            Log.d(TAG, "allocation exhausted: remaining=$effectiveRemaining need=$adDuration")
-            return false
-        }
-
         return true
     }
 

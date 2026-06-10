@@ -25,6 +25,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.service.MqttClientService
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignZone
+import com.signagex.ai.domain.model.campaign.Resolution
 import com.signagex.ai.interactivity.InteractivityHandler
 import com.signagex.ai.playlist.ZoneManager.createLayout
 import com.signagex.ai.ui.fragments.connection.ConnectingFragment
@@ -138,9 +139,11 @@ class PlayerActivity : AppCompatActivity() {
 
 
     private var currentCampaignId: String? = null
+    private var currentCampaignResolution: Resolution = Resolution(1280, 720)
 
     private fun displayMedia(campaign: Campaign) {
         currentCampaignId = campaign.campaign_id
+        currentCampaignResolution = campaign.resolution
         removeAllFragments(supportFragmentManager)
         frameLayout.removeAllViews()
 
@@ -151,7 +154,6 @@ class PlayerActivity : AppCompatActivity() {
                 val zone = campaign.zones[index]
                 val layout = createLayout(zone, campaign.resolution, this)
 
-
                 frameLayout.addView(layout)
                 loadCompositionFragment(zone, layout.id)
             }
@@ -161,11 +163,12 @@ class PlayerActivity : AppCompatActivity() {
                 val layout = createLayout(zone, campaign.resolution, this)
 
                 frameLayout.addView(layout)
-                loadZoneFragment(ZoneFragment.newInstance(zone, campaign.campaign_id), layout.id)
+                loadZoneFragment(
+                    ZoneFragment.newInstance(zone, campaign.campaign_id, campaign.resolution),
+                    layout.id
+                )
             }
         }
-
-
     }
 
 
@@ -178,7 +181,7 @@ class PlayerActivity : AppCompatActivity() {
     fun loadZoneFragment(zone: CampaignZone, id: Int) {
         Log.d("PlayerActivity", "loadZoneFragment: ${zone.width}")
         val campaignId = currentCampaignId.orEmpty()
-        val fragment = ZoneFragment.newInstance(zone, campaignId)
+        val fragment = ZoneFragment.newInstance(zone, campaignId, currentCampaignResolution)
         loadZoneFragment(fragment, id)
     }
 

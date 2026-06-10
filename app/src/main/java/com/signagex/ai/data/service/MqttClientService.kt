@@ -491,7 +491,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 mPref.putString(PREF_DEVICE_DETAILS, Gson().toJson(it))
                 sendBroadCast()
                 it.player_code.let { code -> createMqttConnection(code) }
-                Log.i(TAG, "API response received ...! ${result.body()}")
+                Log.i(TAG, "API response received ...! ${result.raw().message}")
             }
 
             Log.d(TAG, "postPlayerConnection Api response ${result?.body()}")

@@ -17,6 +17,7 @@ import com.signagex.ai.adslot.playback.AdSlotPlaybackCoordinator
 import com.signagex.ai.adslot.playback.ResolvedAdPlay
 import com.signagex.ai.adslot.pop.ProofOfPlayRepository
 import com.signagex.ai.domain.model.campaign.CampaignZone
+import com.signagex.ai.domain.model.campaign.Resolution
 import com.signagex.ai.domain.model.common.MediaItem
 import com.signagex.ai.playlist.IPlaylistController
 import com.signagex.ai.playlist.MediaPlaylist
@@ -45,6 +46,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private lateinit var mParentCampaign: CampaignZone
     private var layoutCampaignId: String? = null
     private var pendingAdPlay: ResolvedAdPlay? = null
+    private var mCampaignResolution: Resolution = Resolution(1280, 720)
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
@@ -60,6 +62,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         layoutCampaignId = requireArguments().getString(ARG_CAMPAIGN_ID)
+        mCampaignResolution = requireArguments().getSerializable(ARG_CAMPAIGN_RESOLUTION) as? Resolution
+            ?: Resolution(1280, 720)
         val campaignZone = requireArguments()[ARG_MESSAGE] as CampaignZone?
 
         campaignZone?.let { handeZone(it) }
@@ -147,10 +151,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private fun setDuration(duration: Int, parentCampaign: CampaignZone) {
         durationJob?.cancel()
 
+        // Int.MAX_VALUE means "play forever" (single-item playlist).
+        // No timer needed — just keep the current content displayed.
+        if (duration == Int.MAX_VALUE) return
+
         durationJob = CoroutineScope(Dispatchers.IO).launch {
-            if (duration != Int.MAX_VALUE) {
-                delay(duration * 1000L)
-            }
+            delay(duration * 1000L)
             Log.d(TAG, "display next frame !!!!")
             withContext(Dispatchers.Main) {
                 pendingAdPlay?.let { proofOfPlayRepository.recordCompletedPlay(it) }
@@ -174,15 +180,29 @@ class ZoneFragment : Fragment(), IPlaylistController {
     }
 
     private fun handleNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
-        if (nestedZones == null || nestedZones.isEmpty()) {
+        if (nestedZones.isEmpty()) {
             Log.w(TAG, "nested zones empty found !!")
             return
         }
 
-        for (zone in nestedZones) {
-            val zoneLayout = nestedFrameLayout(parentCampaign, zone, requireContext())
-            mainFrameLayout.addView(zoneLayout)
+        // Derive the nested campaign's canvas dimensions from the bounding box of all its zones
+        val nestedCampaignWidth = nestedZones.maxOf { it.x + it.width }
+        val nestedCampaignHeight = nestedZones.maxOf { it.y + it.height }
 
+        Log.d(TAG, "handleNestedZones: ${nestedZones.size} zones, " +
+                "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
+                "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}")
+
+        for (zone in nestedZones) {
+            val zoneLayout = nestedFrameLayout(
+                parentCampaign,
+                zone,
+                requireContext(),
+                mCampaignResolution,
+                nestedCampaignWidth,
+                nestedCampaignHeight,
+            )
+            mainFrameLayout.addView(zoneLayout)
             (activity as PlayerActivity).loadZoneFragment(zone, zoneLayout.id)
         }
     }
@@ -198,13 +218,19 @@ class ZoneFragment : Fragment(), IPlaylistController {
     companion object {
         private const val ARG_MESSAGE = "message"
         private const val ARG_CAMPAIGN_ID = "campaign_id"
+        private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
         const val TAG = "ZoneFragment"
 
-        fun newInstance(campaignZone: CampaignZone, campaignId: String): ZoneFragment {
+        fun newInstance(
+            campaignZone: CampaignZone,
+            campaignId: String,
+            campaignResolution: Resolution? = null,
+        ): ZoneFragment {
             val fragment = ZoneFragment()
             val args = Bundle()
             args.putSerializable(ARG_MESSAGE, campaignZone)
             args.putString(ARG_CAMPAIGN_ID, campaignId)
+            campaignResolution?.let { args.putSerializable(ARG_CAMPAIGN_RESOLUTION, it) }
             fragment.arguments = args
             return fragment
         }

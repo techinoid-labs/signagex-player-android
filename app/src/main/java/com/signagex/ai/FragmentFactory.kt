@@ -5,6 +5,7 @@ import android.util.Log
 import com.signagex.ai.domain.model.common.MediaItem
 import com.signagex.ai.ui.fragments.BaseFragment
 import com.signagex.ai.ui.fragments.BaseFragment.Companion.EXTRA_MEDIA
+import com.signagex.ai.ui.fragments.composition.CompositionRenderFragment
 import com.signagex.ai.ui.fragments.exoplayer.ExoPlayerFragment
 import com.signagex.ai.ui.fragments.image.ImageFragment
 import com.signagex.ai.ui.fragments.text.TextFragment
@@ -24,6 +25,7 @@ object FragmentFactory {
     const val TEXT = "text"
     const val STICKER = "sticker"
     const val WEB_APP_INSTANCE = "web_app_instance"
+    const val COMPOSITION = "composition"
     val VIDEO_MP4 = "video/mp4"
     val VIDEO = "video"
     val URL = "text/html"
@@ -35,6 +37,7 @@ object FragmentFactory {
             IMAGE, IMAGE_SVG, IMAGE_PNG, IMAGE_JPG, IMAGE_JPEG, IMAGE_WEBP, STICKER -> ImageFragment()
             URL, WEB_APP_INSTANCE -> WebViewFragment()
             TEXT -> TextFragment()
+            COMPOSITION -> CompositionRenderFragment()
             else -> return null
         }
 

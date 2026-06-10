@@ -56,8 +56,10 @@ class WebViewFragment : BaseFragment() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     Log.d(TAG, "Navigating to URL: $url")
-                    url?.let { view?.loadUrl(it) }
-                    return true
+                    // Return false to let the WebView handle the URL natively.
+                    // Previously this called view.loadUrl(url) and returned true,
+                    // which caused an infinite reload loop for file:// URLs.
+                    return false
                 }
 
                 @Deprecated("Deprecated in Java")
