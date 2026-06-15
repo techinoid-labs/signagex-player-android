@@ -40,7 +40,7 @@ object ZoneManager {
         frameLayout.x = scaledX.toFloat()
         frameLayout.y = scaledY.toFloat()
 
-        frameLayout.setBackgroundColor(android.graphics.Color.parseColor(getColor()))
+//        frameLayout.setBackgroundColor(android.graphics.Color.parseColor(getColor()))
 
 
         return frameLayout

@@ -3,6 +3,7 @@ package com.signagex.ai.ui.fragments.exoplayer
 import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,8 +27,14 @@ object ExoPlayerPool {
     private const val TAG = "ExoPlayerPool"
 
     // Max concurrent ExoPlayer instances with hardware decoders.
-    // RK3588 can handle 2 concurrent 1080p decodes but OOM-kills at 3+.
-    private const val MAX_CONCURRENT_PLAYERS = 2
+    // Even 2 concurrent decoders cause OOM on 4GB RK3588 when one is 4K.
+    // Single player ensures stability; queued videos wait for their turn.
+    private const val MAX_CONCURRENT_PLAYERS = 1
+
+    // SGX-043: Cap video resolution to 1080p to prevent 4K decode allocation.
+    // A single 4K MediaCodec decoder uses ~100MB+ on RK3588.
+    private const val MAX_VIDEO_WIDTH = 1920
+    private const val MAX_VIDEO_HEIGHT = 1080
 
     private var activeCount = 0
     private val activePlayers = mutableSetOf<ExoPlayer>()
@@ -135,6 +142,15 @@ object ExoPlayerPool {
             val player = ExoPlayer.Builder(context)
                 .setRenderersFactory(renderersFactory)
                 .build()
+
+            // SGX-043: Cap video resolution to 1080p.
+            // 4K videos (3840x2160) allocate ~100MB+ per hardware decoder.
+            // Downscaling to 1080p cuts decoder memory by ~75%.
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setMaxVideoSize(MAX_VIDEO_WIDTH, MAX_VIDEO_HEIGHT)
+                .build()
+            Log.d(TAG, "Video resolution capped to ${MAX_VIDEO_WIDTH}x${MAX_VIDEO_HEIGHT}")
 
             activeCount++
             activePlayers.add(player)

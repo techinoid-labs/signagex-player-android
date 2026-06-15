@@ -181,9 +181,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     /**
      * SGX-041: Stagger nested zone creation to prevent simultaneous MediaCodec allocation.
-     * Previously all zones were created at once → 3+ ExoPlayers initialized simultaneously → OOM.
-     * Now we create zones one at a time with 500ms delay between each, giving the system
-     * time to stabilize memory after each MediaCodec allocation.
+     *
+     * Key design choices:
+     * 1. Single sequential coroutine (not parallel launches) — delays don't collapse
+     * 2. 2-second gap between zone loads — gives system time to GC and stabilize
+     * 3. Memory check before video zones — skip video if < 200MB available
+     * 4. Non-video zones (images/webviews) load first — lighter on memory
      */
     private fun handleNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
         if (nestedZones.isEmpty()) {
@@ -191,7 +194,6 @@ class ZoneFragment : Fragment(), IPlaylistController {
             return
         }
 
-        // Derive the nested campaign's canvas dimensions from the bounding box of all its zones
         val nestedCampaignWidth = nestedZones.maxOf { it.x + it.width }
         val nestedCampaignHeight = nestedZones.maxOf { it.y + it.height }
 
@@ -199,49 +201,79 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
                 "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}")
 
-        // SGX-041: Sort zones — non-video first (images/webviews are lighter on memory),
-        // then videos last (they allocate MediaCodec decoders).
+        // Sort: non-video first, video last
         val sortedZones = nestedZones.sortedBy { zone ->
             val hasVideo = zone.mediaItems.any { item ->
+                item.mediaType?.startsWith("video") == true ||
                 item.mediaType == "video" || item.mediaType == "video/mp4" ||
                 item.mediaType == "video/mov" || item.mediaType == "video/mkv"
             }
-            if (hasVideo) 1 else 0  // Non-video first
+            if (hasVideo) 1 else 0
         }
 
-        // Create zone layouts immediately (they're just FrameLayouts — no memory cost)
+        // Create all FrameLayouts immediately (zero memory cost)
         val zoneLayouts = sortedZones.map { zone ->
             val zoneLayout = nestedFrameLayout(
-                parentCampaign,
-                zone,
-                requireContext(),
-                mCampaignResolution,
-                nestedCampaignWidth,
-                nestedCampaignHeight,
+                parentCampaign, zone, requireContext(),
+                mCampaignResolution, nestedCampaignWidth, nestedCampaignHeight,
             )
             mainFrameLayout.addView(zoneLayout)
             Pair(zone, zoneLayout.id)
         }
 
-        // SGX-041: Stagger fragment loading with 500ms delay between each
-        val staggerDelay = 500L
-        zoneLayouts.forEachIndexed { index, (zone, layoutId) ->
-            val delayMs = index * staggerDelay
-            if (delayMs == 0L) {
-                // First zone loads immediately
-                (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
-                Log.d(TAG, "Loaded nested zone ${zone.id} immediately (${zone.mediaItems.firstOrNull()?.mediaType ?: "empty"})")
-            } else {
-                // Subsequent zones are delayed
-                CoroutineScope(Dispatchers.Main).launch {
-                    delay(delayMs)
-                    if (isAdded && activity != null) {
-                        (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
-                        Log.d(TAG, "Loaded nested zone ${zone.id} after ${delayMs}ms delay (${zone.mediaItems.firstOrNull()?.mediaType ?: "empty"})")
-                    }
+        // SGX-041: Load zones SEQUENTIALLY in a single coroutine — delays cannot collapse
+        CoroutineScope(Dispatchers.Main).launch {
+            for ((index, pair) in zoneLayouts.withIndex()) {
+                val (zone, layoutId) = pair
+
+                if (!isAdded || activity == null) {
+                    Log.w(TAG, "Fragment detached during staggered load — aborting")
+                    return@launch
                 }
+
+                // Delay between zones (skip delay for the first one)
+                if (index > 0) {
+                    delay(2000L) // 2s between each zone — gives system time to GC
+                }
+
+                if (!isAdded || activity == null) return@launch
+
+                // Check if this zone has video content
+                val isVideoZone = zone.mediaItems.any { item ->
+                    item.mediaType?.startsWith("video") == true ||
+                    item.mediaType == "video" || item.mediaType == "video/mp4" ||
+                    item.mediaType == "video/mov" || item.mediaType == "video/mkv"
+                }
+
+                // SGX-042: Memory gate for video zones — skip if memory too low
+                if (isVideoZone && isMemoryLow()) {
+                    Log.w(TAG, "SKIPPING video zone ${zone.id} — memory too low for MediaCodec allocation")
+                    continue
+                }
+
+                (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
+                val mediaType = zone.mediaItems.firstOrNull()?.mediaType ?: "empty"
+                Log.d(TAG, "Loaded nested zone ${zone.id} (${index + 1}/${zoneLayouts.size}) type=$mediaType")
             }
+            Log.i(TAG, "All ${zoneLayouts.size} nested zones loaded")
         }
+    }
+
+    /**
+     * SGX-042: Check if device memory is too low to safely allocate a video decoder.
+     * Returns true if available memory < 200MB.
+     */
+    private fun isMemoryLow(): Boolean {
+        val ctx = context ?: return true
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val availMB = memInfo.availMem / (1024 * 1024)
+        val isLow = availMB < 200
+        if (isLow) {
+            Log.w(TAG, "Memory low: ${availMB}MB available (threshold: 200MB)")
+        }
+        return isLow
     }
 
     private fun removeAllFragments(fragmentManager: FragmentManager) {
