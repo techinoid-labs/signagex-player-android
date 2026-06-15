@@ -45,8 +45,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
             client = MqttAndroidClient(context, BROKER_URL, generateClientId(), MemoryPersistence())
 
             val connectOptions = MqttConnectOptions().apply {
-                isCleanSession = true
-                isAutomaticReconnect = true
+                // SGX-030: Bulletproof MQTT connection settings
+                isCleanSession = false        // Persist subscriptions across reconnects — no re-subscribe needed
+                isAutomaticReconnect = true    // Auto-reconnect on any connection loss
+                keepAliveInterval = 30         // Send PINGREQ every 30s (prevents server idle-timeout)
+                connectionTimeout = 30         // 30s timeout for initial connection
+                maxReconnectDelay = 16000      // Cap exponential backoff at 16s (default 128s is too slow)
 
                 // Define LWT message for when the device goes offline unexpectedly
                 val jsonObject = JSONObject()
@@ -82,8 +86,23 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 }
 
                 override fun messageArrived(topic: String?, message: MqttMessage?) {
-                    Log.d(TAG, "Message arrived from topic: $topic, message: ${message.toString()}")
-                    onMessageReceived(topic!!, message.toString())
+                    val msgStr = message.toString()
+                    Log.d(TAG, "Message arrived from topic: $topic, message: $msgStr")
+
+                    // SGX-031: Filter self-published messages to avoid echo loop.
+                    // The app publishes to its own subscribed topic — the broker echoes it back.
+                    // Parsing our own messages wastes CPU and can trigger redundant playlist reloads.
+                    try {
+                        val json = JSONObject(msgStr)
+                        if (json.optString("sender") == "android") {
+                            Log.d(TAG, "Ignoring self-published message on topic: $topic")
+                            return
+                        }
+                    } catch (_: Exception) {
+                        // Not JSON or no 'sender' field — pass through to handler
+                    }
+
+                    onMessageReceived(topic!!, msgStr)
                 }
 
                 override fun deliveryComplete(token: IMqttDeliveryToken?) {

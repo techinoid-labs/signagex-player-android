@@ -28,6 +28,9 @@ import kotlinx.coroutines.Job
 class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
     private lateinit var mExoPlayer: ExoPlayer
+    // SGX-034: Guard against double release. Both onStop() and onDestroyView() call releasePlayer(),
+    // so without this flag the player gets released twice per lifecycle (observed 58 releases for 22 videos).
+    private var isReleased = false
 
     private var durationJob: Job? = null
     private lateinit var mPlayerView: PlayerView
@@ -58,6 +61,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
     override fun onResume() {
         super.onResume()
+        isReleased = false
         createPlayer()
     }
 
@@ -90,10 +94,17 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     }
 
     private fun releasePlayer() {
+        if (isReleased) return
+        isReleased = true
+
         Log.d(TAG, "Releasing player...")
-        mExoPlayer.release()
-        mExoPlayer.clearVideoSurface()
-        mExoPlayer.removeListener(this)
+        try {
+            mExoPlayer.removeListener(this)
+            mExoPlayer.clearVideoSurface()
+            mExoPlayer.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error releasing player: ${e.message}", e)
+        }
     }
 
     override fun onPlayerError(error: PlaybackException) {

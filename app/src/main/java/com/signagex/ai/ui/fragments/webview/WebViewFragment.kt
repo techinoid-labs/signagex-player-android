@@ -86,7 +86,23 @@ class WebViewFragment : BaseFragment() {
                     mediaData.mediaUrl
                 }
             } else {
-                getFilePath(mediaData.mediaUrl ?: "", requireActivity())
+                val mediaUrl = mediaData.mediaUrl ?: ""
+                // SGX-033: Check if URL is a remote URL — load directly without file path resolution.
+                // For local/downloaded content, resolve the file path and add the file:// prefix.
+                // Previously, local file paths were missing the file:// prefix (e.g. "/storage/...")
+                // which caused unreliable rendering in WebView.
+                if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
+                    val filePath = getFilePath(mediaUrl, requireActivity())
+                    val file = java.io.File(filePath)
+                    if (file.exists()) {
+                        "file://$filePath"
+                    } else {
+                        mediaUrl  // Fallback to remote URL if file not cached
+                    }
+                } else {
+                    val filePath = getFilePath(mediaUrl, requireActivity())
+                    "file://$filePath"
+                }
             }
             
             if (urlToLoad != null) {

@@ -271,8 +271,9 @@ class ResourceUsageCollector(private val context: Context) {
 
     // Get app uptime (time since app started)
     fun getAppStartTime(): Long {
-        // Save this time when your app starts, for example, in the `onCreate()` method of your main activity
-        return System.currentTimeMillis()
+        // SGX-035: Previously this returned System.currentTimeMillis() every call,
+        // making app uptime always 0. Return the stored start time instead.
+        return appStartTime
     }
 
     // Get battery information (charging status and battery level)
@@ -544,8 +545,9 @@ class ResourceUsageCollector(private val context: Context) {
             val guestTime = parts[9].toLongOrNull() ?: 0
             val guestNiceTime = parts.getOrNull(10)?.toLongOrNull() ?: 0
 
-            // Calculate total time based on user, nice, system, iowait, irq, softirq, steal, guest, guest_nice
-            val totalTime = userTime + niceTime + systemTime + iowaitTime + irqTime + softirqTime + stealTime + guestTime + guestNiceTime
+            // SGX-036: Include idleTime in totalTime. Previously idleTime was excluded,
+            // causing idle% + used% != 100% (e.g. idle=6550%, used=-6450%).
+            val totalTime = userTime + niceTime + systemTime + idleTime + iowaitTime + irqTime + softirqTime + stealTime + guestTime + guestNiceTime
 
             // Log intermediate calculations
             Log.d("CPU Stats", "User Time: $userTime, Nice Time: $niceTime, System Time: $systemTime, Idle Time: $idleTime")

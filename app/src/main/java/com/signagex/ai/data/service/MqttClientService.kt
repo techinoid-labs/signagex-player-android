@@ -154,7 +154,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         // topic will be "" (empty string default), causing IllegalArgumentException every 5 min.
         // Timers are started in subscribeToPlayerCodeTopic() after session is confirmed.
         if (!topic.isNullOrEmpty()) {
-            startLogSendingTimerCoroutine(topic, 10)
+            // SGX-032: Interval is in milliseconds — 10_000 = 10 seconds. Was "10" (10ms), causing
+            // the log queue to be polled 100x/sec, draining logs before they could accumulate.
+            startLogSendingTimerCoroutine(topic, 10_000L)
             startSendingResourceUsagePeriodically(topic)
         } else {
             Log.w(TAG, "Device code not yet available — periodic tasks will start after session is established")
@@ -258,7 +260,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             publishPlayerInformation(topic)
             // SGX-026: Start periodic tasks HERE — only after we have a confirmed valid player code.
             // This is the guaranteed post-session-creation point, avoiding the race with onStartCommand().
-            startLogSendingTimerCoroutine(topic, 10)
+            startLogSendingTimerCoroutine(topic, 10_000L)
             startSendingResourceUsagePeriodically(topic)
         }, onFailed = {
             Log.d(TAG, "Failed to subscribe to topic: $topic")
