@@ -179,6 +179,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
         childFragmentManager.beginTransaction().replace(R.id.mainFrameLayout, fragment).commit()
     }
 
+    /**
+     * SGX-041: Stagger nested zone creation to prevent simultaneous MediaCodec allocation.
+     * Previously all zones were created at once → 3+ ExoPlayers initialized simultaneously → OOM.
+     * Now we create zones one at a time with 500ms delay between each, giving the system
+     * time to stabilize memory after each MediaCodec allocation.
+     */
     private fun handleNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
         if (nestedZones.isEmpty()) {
             Log.w(TAG, "nested zones empty found !!")
@@ -193,7 +199,18 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
                 "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}")
 
-        for (zone in nestedZones) {
+        // SGX-041: Sort zones — non-video first (images/webviews are lighter on memory),
+        // then videos last (they allocate MediaCodec decoders).
+        val sortedZones = nestedZones.sortedBy { zone ->
+            val hasVideo = zone.mediaItems.any { item ->
+                item.mediaType == "video" || item.mediaType == "video/mp4" ||
+                item.mediaType == "video/mov" || item.mediaType == "video/mkv"
+            }
+            if (hasVideo) 1 else 0  // Non-video first
+        }
+
+        // Create zone layouts immediately (they're just FrameLayouts — no memory cost)
+        val zoneLayouts = sortedZones.map { zone ->
             val zoneLayout = nestedFrameLayout(
                 parentCampaign,
                 zone,
@@ -203,7 +220,27 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 nestedCampaignHeight,
             )
             mainFrameLayout.addView(zoneLayout)
-            (activity as PlayerActivity).loadZoneFragment(zone, zoneLayout.id)
+            Pair(zone, zoneLayout.id)
+        }
+
+        // SGX-041: Stagger fragment loading with 500ms delay between each
+        val staggerDelay = 500L
+        zoneLayouts.forEachIndexed { index, (zone, layoutId) ->
+            val delayMs = index * staggerDelay
+            if (delayMs == 0L) {
+                // First zone loads immediately
+                (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
+                Log.d(TAG, "Loaded nested zone ${zone.id} immediately (${zone.mediaItems.firstOrNull()?.mediaType ?: "empty"})")
+            } else {
+                // Subsequent zones are delayed
+                CoroutineScope(Dispatchers.Main).launch {
+                    delay(delayMs)
+                    if (isAdded && activity != null) {
+                        (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
+                        Log.d(TAG, "Loaded nested zone ${zone.id} after ${delayMs}ms delay (${zone.mediaItems.firstOrNull()?.mediaType ?: "empty"})")
+                    }
+                }
+            }
         }
     }
 

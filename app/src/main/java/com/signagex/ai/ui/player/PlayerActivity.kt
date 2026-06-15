@@ -263,4 +263,13 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    @androidx.media3.common.util.UnstableApi
+    override fun onDestroy() {
+        super.onDestroy()
+        // SGX-040: Release all pooled ExoPlayers when activity is destroyed
+        // to prevent hardware MediaCodec leaks
+        com.signagex.ai.ui.fragments.exoplayer.ExoPlayerPool.releaseAll()
+        Log.d("PlayerActivity", "onDestroy — ExoPlayerPool released")
+    }
+
 }

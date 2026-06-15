@@ -35,7 +35,22 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     private var timeConnectedStart = 0L
 
 
+    // SGX-039: Track retry state for initial connection
+    private var initialRetryCount = 0
+    private val maxInitialRetries = 5
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     fun connect(
+        onConnected: () -> Unit,
+        onConnectionLost: (Any?) -> Unit,
+        onMessageReceived: (String, String) -> Unit,
+        topic: String,
+    ) {
+        initialRetryCount = 0
+        connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+    }
+
+    private fun connectInternal(
         onConnected: () -> Unit,
         onConnectionLost: (Any?) -> Unit,
         onMessageReceived: (String, String) -> Unit,
@@ -64,6 +79,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
                     // Update connection status
                     isConnected = true
+                    initialRetryCount = 0  // Reset retry counter on successful connect
 
                     val jsonObject = JSONObject()
                     jsonObject.put("status", "online")
@@ -123,6 +139,21 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         "Failed to connect to broker: ${asyncActionToken.client.clientId}",
                         exception
                     )
+
+                    // SGX-039: Retry initial connection with exponential backoff.
+                    // isAutomaticReconnect ONLY works after a successful first connect.
+                    // Without this, a WebSocket handshake timeout kills MQTT permanently.
+                    if (initialRetryCount < maxInitialRetries) {
+                        initialRetryCount++
+                        val delayMs = (minOf(5000L * (1L shl (initialRetryCount - 1)), 60000L))
+                        Log.i(TAG, "Scheduling initial connection retry $initialRetryCount/$maxInitialRetries in ${delayMs / 1000}s")
+                        retryHandler.postDelayed({
+                            Log.i(TAG, "Retrying initial connection (attempt $initialRetryCount/$maxInitialRetries)...")
+                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                        }, delayMs)
+                    } else {
+                        Log.e(TAG, "Exhausted all $maxInitialRetries initial connection retries")
+                    }
                 }
             })
         } catch (e: MqttException) {

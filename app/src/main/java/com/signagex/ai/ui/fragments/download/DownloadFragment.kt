@@ -20,6 +20,13 @@ import com.signagex.ai.data.downloader.DownloadManagerHelper
 import com.signagex.ai.data.downloader.DownloadManagerHelper.DownloadStatus
 import java.util.concurrent.Executors
 
+/**
+ * SGX-037: Improved download fragment with:
+ * - Network-aware download management (register/unregister network listener)
+ * - Global timeout (5 min) to prevent infinite stuck state
+ * - Proper onStop/onResume lifecycle for monitoring
+ * - Unrecoverable failure detection
+ */
 class DownloadFragment : Fragment() {
 
     private lateinit var progressTextView: TextView
@@ -34,6 +41,9 @@ class DownloadFragment : Fragment() {
     private var isMonitoring = false
     private var downloadCompleteReceiver: BroadcastReceiver? = null
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
+
+    // SGX-037: Global timeout to prevent infinite stuck state
+    private var globalTimeoutRunnable: Runnable? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
@@ -50,6 +60,9 @@ class DownloadFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         // Ensure view is visible
         view.visibility = View.VISIBLE
+
+        // SGX-037: Register network listener for auto-resume on reconnect
+        DownloadManagerHelper.registerNetworkListener(requireContext())
 
         val fileList = arguments?.getStringArrayList(ARG_MESSAGE)
 
@@ -75,6 +88,7 @@ class DownloadFragment : Fragment() {
 
             registerDownloadReceiver()
             startProgressMonitoring()
+            startGlobalTimeout()
         }
     }
 
@@ -93,8 +107,7 @@ class DownloadFragment : Fragment() {
                             
                             if (completed >= total) {
                                 Log.d(TAG, "All downloads completed via broadcast")
-                                isMonitoring = false
-                                listener?.onDownloadsComplete()
+                                completeDownloads()
                             }
                         }
                     }
@@ -125,9 +138,7 @@ class DownloadFragment : Fragment() {
                     try {
                         if (!isMonitoring || !isAdded) return@execute
                         
-                        Log.d(TAG, "Checking progress for ${allUrls.size} URLs")
                         val (completed, total) = DownloadManagerHelper.getTotalProgress(requireContext(), allUrls)
-                        Log.d(TAG, "Progress check result: $completed/$total")
                         
                         // Update UI on main thread
                         progressHandler.post {
@@ -136,12 +147,15 @@ class DownloadFragment : Fragment() {
                                 
                                 if (completed >= total && total > 0) {
                                     Log.d(TAG, "All downloads completed: $completed/$total")
-                                    isMonitoring = false
-                                    listener?.onDownloadsComplete()
+                                    completeDownloads()
+                                } else if (DownloadManagerHelper.hasUnrecoverableFailures(allUrls, requireContext())) {
+                                    // SGX-037: Some downloads permanently failed — proceed with what we have
+                                    Log.w(TAG, "Unrecoverable download failures detected — proceeding with available content")
+                                    completeDownloads()
                                 } else {
-                                    // Schedule next check - use progressRunnable property
+                                    // Schedule next check
                                     progressRunnable?.let {
-                                        progressHandler.postDelayed(it, 1000)
+                                        progressHandler.postDelayed(it, PROGRESS_CHECK_INTERVAL_MS)
                                     }
                                 }
                             } else {
@@ -150,10 +164,10 @@ class DownloadFragment : Fragment() {
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error checking download progress", e)
-                        // Schedule next check even on error - use progressRunnable property
+                        // Schedule next check even on error
                         if (isMonitoring && isAdded) {
                             progressRunnable?.let {
-                                progressHandler.postDelayed(it, 1000)
+                                progressHandler.postDelayed(it, PROGRESS_CHECK_INTERVAL_MS)
                             }
                         }
                     }
@@ -164,6 +178,40 @@ class DownloadFragment : Fragment() {
         progressRunnable?.let {
             progressHandler.post(it)
         }
+    }
+
+    /**
+     * SGX-037: Global timeout to prevent infinite stuck state.
+     * After 5 minutes, if downloads haven't completed, proceed with whatever is available.
+     */
+    private fun startGlobalTimeout() {
+        cancelGlobalTimeout()
+        globalTimeoutRunnable = Runnable {
+            if (isAdded && isMonitoring) {
+                val (completed, total) = DownloadManagerHelper.getTotalProgress(requireContext(), allUrls)
+                Log.w(TAG, "Global timeout reached (${ GLOBAL_TIMEOUT_MS / 1000}s) — proceeding with $completed/$total downloads")
+                completeDownloads()
+            }
+        }
+        progressHandler.postDelayed(globalTimeoutRunnable!!, GLOBAL_TIMEOUT_MS)
+        Log.d(TAG, "Global timeout set for ${GLOBAL_TIMEOUT_MS / 1000}s")
+    }
+
+    private fun cancelGlobalTimeout() {
+        globalTimeoutRunnable?.let {
+            progressHandler.removeCallbacks(it)
+        }
+        globalTimeoutRunnable = null
+    }
+
+    /**
+     * Finalize downloads and transition to playback.
+     */
+    private fun completeDownloads() {
+        isMonitoring = false
+        cancelGlobalTimeout()
+        stopProgressMonitoring()
+        listener?.onDownloadsComplete()
     }
 
     private fun stopProgressMonitoring() {
@@ -206,11 +254,25 @@ class DownloadFragment : Fragment() {
         stopProgressMonitoring()
     }
 
+    // SGX-037: Resume monitoring when fragment comes back to foreground
+    override fun onResume() {
+        super.onResume()
+        if (allUrls.isNotEmpty() && !isMonitoring) {
+            Log.d(TAG, "Resuming download monitoring")
+            startProgressMonitoring()
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         stopProgressMonitoring()
+        cancelGlobalTimeout()
         unregisterDownloadReceiver()
-        backgroundExecutor.shutdown()
+        DownloadManagerHelper.unregisterNetworkListener()
+
+        if (!backgroundExecutor.isShutdown) {
+            backgroundExecutor.shutdown()
+        }
         Log.d(TAG, "DownloadFragment view destroyed")
     }
 
@@ -255,12 +317,17 @@ class DownloadFragment : Fragment() {
             if (!isMonitoring) {
                 startProgressMonitoring()
             }
+
+            // SGX-037: Reset global timeout when new downloads are added
+            startGlobalTimeout()
         }
     }
 
     companion object {
         private const val ARG_MESSAGE = "download.list"
         private const val TAG = "DownloadFragment"
+        private const val GLOBAL_TIMEOUT_MS = 5 * 60 * 1000L  // 5 minutes
+        private const val PROGRESS_CHECK_INTERVAL_MS = 1000L   // 1 second
 
         fun newInstance(message: List<String>): DownloadFragment {
             return DownloadFragment().apply {

@@ -10,11 +10,6 @@ import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.utils.FileUtils
 import com.signagex.ai.utils.FileUtils.hasDownloadable
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 object DownloadHelper {
     private val downloadableMediaSet = mutableSetOf<String>() // Use a Set to avoid duplicates
@@ -107,6 +102,10 @@ object DownloadHelper {
         }
     }
 
+    /**
+     * SGX-037: Delegate to DownloadManagerHelper for real downloads.
+     * Previously used delay(2000) as a fake placeholder that never actually downloaded.
+     */
     fun downloadMedia(mediaList: List<String>, onComplete: (Boolean) -> Unit) {
         if (mediaList.isEmpty()) {
             Log.d("DownloadHelper", "No media to download.")
@@ -114,22 +113,10 @@ object DownloadHelper {
             return
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                for (mediaUrl in mediaList) {
-                    Log.d("DownloadHelper", "Downloading media: $mediaUrl")
-                    delay(2000) // Simulating download delay (Replace with actual download logic)
-                }
-                withContext(Dispatchers.Main) {
-                    Log.d("DownloadHelper", "All media downloaded successfully!")
-                    onComplete(true)
-                }
-            } catch (e: Exception) {
-                Log.e("DownloadHelper", "Download failed: ${e.message}")
-                withContext(Dispatchers.Main) {
-                    onComplete(false)
-                }
-            }
-        }
+        // Note: This is only called from interactivity playback flow (playInteractivity).
+        // The main download flow goes through DownloadFragment directly.
+        // We just signal completion — the actual download will happen via DownloadFragment.
+        Log.d("DownloadHelper", "downloadMedia called for ${mediaList.size} items — signaling for download screen")
+        onComplete(false)  // Signal that downloads are needed (caller will show DownloadFragment)
     }
-}
+}

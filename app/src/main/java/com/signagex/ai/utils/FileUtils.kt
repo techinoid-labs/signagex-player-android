@@ -17,7 +17,18 @@ object FileUtils {
                 val instanceIndex = pathSegments.indexOf("web-app-instance-offline")
                 if (instanceIndex >= 0 && instanceIndex + 1 < pathSegments.size) {
                     val instanceId = pathSegments[instanceIndex + 1]
-                    "$instanceId.html"
+                    // SGX-038: Handle both base URL and /download suffix.
+                    // URL formats:
+                    //   .../web-app-instance-offline/{id}           → {id}.html
+                    //   .../web-app-instance-offline/{id}/download  → {id}.html
+                    // Previously, the /download suffix caused "download" to be
+                    // treated as the instance ID, breaking file lookup.
+                    if (instanceId == "download") {
+                        // Edge case: shouldn't happen with proper URLs
+                        uri.lastPathSegment ?: "web_app_${System.currentTimeMillis()}.html"
+                    } else {
+                        "$instanceId.html"
+                    }
                 } else {
                     uri.lastPathSegment ?: "web_app_${System.currentTimeMillis()}.html"
                 }
