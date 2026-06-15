@@ -1,5 +1,7 @@
 package com.signagex.ai.data.mqtt
 
+import com.signagex.ai.BuildConfig
+
 import android.content.Context
 import android.util.Log
 import com.somsakelect.android.mqtt.MqttAndroidClient
@@ -20,6 +22,9 @@ import javax.inject.Singleton
 class MqttClientHelper @Inject constructor(private val context: Context) {
     private var client: MqttAndroidClient? = null
     private var isConnected = false
+
+    // SGX-009: Track actively subscribed topics to fix isSubscribed() always returning true
+    private val subscribedTopics = mutableSetOf<String>()
 
     private var totalConnectedTime = 0L
     private var successRequests = 0
@@ -223,14 +228,15 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 client?.subscribe("$topic/#", qos, null, object : IMqttActionListener {
                     override fun onSuccess(asyncActionToken: IMqttToken) {
                         Log.d(TAG, "Successfully subscribed to topic: $topic")
+                        subscribedTopics.add(topic)  // SGX-009: track subscription
                         onSuccess()
-                        successRequests++  // Increment success requests
+                        successRequests++
                     }
 
                     override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
                         Log.e(TAG, "Failed to subscribe to topic: $topic", exception)
                         onFailed()
-                        failedRequests++  // Increment failed requests
+                        failedRequests++
                     }
                 })
             } else {
@@ -244,9 +250,8 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     }
 
 
-    fun isSubscribed(topic: String): Boolean {
-        return topic.contains(topic)
-    }
+    // SGX-009: Returns true only if the topic was previously successfully subscribed
+    fun isSubscribed(topic: String): Boolean = subscribedTopics.contains(topic)
 
     fun unsubscribe(topic: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
         try {
@@ -254,6 +259,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 client?.unsubscribe(topic, null, object : IMqttActionListener {
                     override fun onSuccess(asyncActionToken: IMqttToken) {
                         Log.d(TAG, "Unsubscribed from topic: $topic")
+                        subscribedTopics.remove(topic)  // SGX-009: remove from tracking
                         onSuccess()
                     }
 
@@ -322,9 +328,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     companion object {
         private const val TAG = "MqttClientHelper"
 
-        //        private val BROKER_URL = "tcp://norwinsol@broker.emqx.io:1883"
-//        private val BROKER_URL = "tcp://159.223.51.165:1883"
-//        private val BROKER_URL = "wss://api.norwinsol.com:8084/mqtt"
-        private val BROKER_URL = "ws://104.248.149.55:8083/mqtt"
+        // SGX: Flavor-aware broker URL — production vs staging resolved at build time
+        private val BROKER_URL = BuildConfig.MQTT_BROKER_URL
     }
 }

@@ -98,12 +98,18 @@ class PlayerInformation(private val context: Context) {
         val timeZone = getTimeZone()
         val lastIpAddress = getLastIPAddress()
 
-        var latitude = 0.0
-        var longitude = 0.0
+        // SGX-005: Properly await async location callback instead of using hardcoded coordinates.
+        // Uses a CountDownLatch to block until the callback fires (or 5s timeout as safety net).
+        var latitude: Double? = null
+        var longitude: Double? = null
+        val latch = java.util.concurrent.CountDownLatch(1)
         getLocation { lat, long ->
-            latitude = lat ?: 0.0
-            longitude = long ?: 0.0
+            latitude = lat
+            longitude = long
+            latch.countDown()
         }
+        // Wait up to 5 seconds for the location callback; if it doesn't fire, lat/lng stay null
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
 
         val cpuInfo = getCpuInformation()
         val memoryInfo = getMemoryInfo()
@@ -135,8 +141,9 @@ class PlayerInformation(private val context: Context) {
             put("player_version", playerVersion)
             put("time_zone", timeZone)
             put("last_ip_address", lastIpAddress)
-            put("latitude", 31.5204)
-            put("longitude", 74.3587)
+            // Null when location is unavailable or permission is denied
+            if (latitude != null) put("latitude", latitude) else put("latitude", JSONObject.NULL)
+            if (longitude != null) put("longitude", longitude) else put("longitude", JSONObject.NULL)
             put("cpu_information", JSONObject().apply {
                 put("cpu_architecture", cpuInfo.architecture)
                 put("processor", cpuInfo.processor)

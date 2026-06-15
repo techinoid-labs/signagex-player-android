@@ -20,6 +20,7 @@ import com.signagex.ai.R
 import com.signagex.ai.data.service.MqttClientService.Companion.isAccessibilityServiceEnabled
 import com.signagex.ai.ui.player.PlayerActivity
 import com.signagex.ai.utils.RootUtil
+import com.signagex.ai.utils.Utils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,8 @@ class LandingActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
 
-        if (isFireTVDevice(this)){
+        // SGX-020: Use the shared Utils.isFireTVDevice() instead of the duplicate local method
+        if (Utils.isFireTVDevice(this)) {
             Log.i("LandingActivity", "firestick detected ...")
             openMainActivity()
             return
@@ -63,10 +65,7 @@ class LandingActivity : AppCompatActivity() {
         }
     }
 
-    fun isFireTVDevice(context: Context): Boolean {
-        return Build.MANUFACTURER.equals("Amazon", ignoreCase = true) &&
-                context.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
-    }
+    // SGX-020: Removed duplicate isFireTVDevice() — use Utils.isFireTVDevice() instead
 
     private fun openMainActivity() {
         Handler(Looper.getMainLooper()).postDelayed({

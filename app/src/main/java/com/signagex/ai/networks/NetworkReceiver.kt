@@ -25,7 +25,7 @@ class NetworkReceiver(private val playerViewModel: PlayerViewModel) : BroadcastR
         } else {
             Log.d("NetworkReceiver", "Internet is disconnected")
             Log.d("NetworkReceiver", "Triggering UI update for internet disconnected")
-            playerViewModel._uiManager.postValue(PlayerViewModel.UIManager.ConnectingScreen)
+            playerViewModel.showConnectingScreen()
         }
     }
 }

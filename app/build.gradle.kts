@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -30,10 +32,12 @@ android {
         create("production") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://signagexai.com/v1/\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
         }
         create("staging") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://stage.signagexai.com/v1/\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://stage.signagexai.com/mqtt\"")
         }
     }
 
@@ -84,11 +88,12 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        // SGX-019: Upgraded from Java 8 to Java 17 to eliminate deprecation warnings
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions {
-        jvmTarget = "1.8"
+        jvmTarget = "17"
     }
 
     lint {

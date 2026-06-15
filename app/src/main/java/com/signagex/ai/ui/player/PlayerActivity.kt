@@ -58,9 +58,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private val TAG = "PlayerActivity"
 
-    private lateinit var mMainUI: ConstraintLayout
-
     private val REQUEST_CODE_CAPTURE_PERMISSION = 1001
+
+    companion object {
+        /** Resolution threshold (px) at which the composition renderer is used instead of zone fragments.
+         * Campaigns at exactly 625x625 use a different layout path (single CompositionFragment per zone). */
+        private const val COMPOSITION_RESOLUTION_THRESHOLD = 625
+    }
+
+    private lateinit var mMainUI: ConstraintLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,7 +100,7 @@ class PlayerActivity : AppCompatActivity() {
 
         Handler(Looper.getMainLooper()).postDelayed(kotlinx.coroutines.Runnable {
             if (MqttClientService.isAccessibilityServiceEnabled(this) &&
-                MqttClientService.isRunning(application)
+                MqttClientService.isRunning()
             ) {
                 if (!MqttClientService.mediaProjectionApiPermissions) startProjection()
             }
@@ -103,7 +109,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         setFullScreenMode()
-        playerViewModel.startSession()
+        // SGX-012: Pass 'this' so applySettings can call applyScreenPowerMode with an Activity reference
+        playerViewModel.startSession(activity = this)
         super.onResume()
     }
 
@@ -147,7 +154,10 @@ class PlayerActivity : AppCompatActivity() {
         removeAllFragments(supportFragmentManager)
         frameLayout.removeAllViews()
 
-        if (campaign.resolution.height == 625 && campaign.resolution.width == 625) {
+        // SGX-017: COMPOSITION_RESOLUTION_THRESHOLD (625px) gates the composition renderer.
+        // Campaigns at exactly 625x625 use CompositionFragment; all others use ZoneFragment.
+        if (campaign.resolution.height == COMPOSITION_RESOLUTION_THRESHOLD &&
+            campaign.resolution.width == COMPOSITION_RESOLUTION_THRESHOLD) {
             frameLayout.setBackgroundColor(android.graphics.Color.parseColor("#ffffff"))
 
             for (index in campaign.zones.indices) {

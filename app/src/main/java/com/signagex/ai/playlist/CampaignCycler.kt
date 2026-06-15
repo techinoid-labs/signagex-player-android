@@ -24,8 +24,10 @@ class CampaignCycler {
         publish_playlist, publish_campaign, playback_type
     }
 
-    private var mCampaigns = mutableListOf<Campaign>()
-    private var campaignPtr = -1
+    // SGX-014: CopyOnWriteArrayList provides thread-safe reads without explicit synchronization.
+    // mCampaigns is accessed from MQTT, main, and IO threads concurrently.
+    private var mCampaigns = java.util.concurrent.CopyOnWriteArrayList<Campaign>()
+    @Volatile private var campaignPtr = -1
 
     private val TAG = "CampaignCycler"
 

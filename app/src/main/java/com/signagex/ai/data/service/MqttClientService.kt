@@ -1,7 +1,6 @@
 package com.signagex.ai.data.service
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.NotificationManager.IMPORTANCE_DEFAULT
@@ -100,15 +99,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private val CHANNEL_ID = "ForegroundServiceChannel"
 
     companion object {
+        // SGX-010: Replace deprecated ActivityManager.getRunningServices() with a simple AtomicBoolean flag
+        private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+
         var mediaProjectionApiPermissions = false
 
-        fun isRunning(context: Context): Boolean {
-            val manager = context.getSystemService(ACTIVITY_SERVICE) as ActivityManager
-            for (service in manager.getRunningServices(Int.MAX_VALUE)) {
-                if (MqttClientService::class.java.name == service.service.className) return true
-            }
-            return false
-        }
+        fun isRunning(): Boolean = running.get()
 
         fun isAccessibilityServiceEnabled(
             context: Context,
@@ -130,6 +126,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     override fun onCreate() {
         super.onCreate()
+        running.set(true)
         startForegroundService()
 
         mqttMessageManager = MqttMessageManager(this)
@@ -150,9 +147,18 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val topic = mPref.getString(PREF_DEVICE_CODE)
-        Log.d(TAG, "Topic is : $topic")
-        startLogSendingTimerCoroutine(topic!!, 10)
-        startSendingResourceUsagePeriodically(topic)
+        Log.d(TAG, "Topic is: $topic")
+
+        // SGX-026: Guard against starting timers before the player code is available.
+        // The race condition: createSession() is async — if it hasn't returned yet,
+        // topic will be "" (empty string default), causing IllegalArgumentException every 5 min.
+        // Timers are started in subscribeToPlayerCodeTopic() after session is confirmed.
+        if (!topic.isNullOrEmpty()) {
+            startLogSendingTimerCoroutine(topic, 10)
+            startSendingResourceUsagePeriodically(topic)
+        } else {
+            Log.w(TAG, "Device code not yet available — periodic tasks will start after session is established")
+        }
 
         intent?.let {
             if (it.hasExtra("data") && it.hasExtra("result_code")) {
@@ -164,7 +170,6 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             }
         }
 
-
         return START_NOT_STICKY
     }
 
@@ -172,6 +177,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     override fun onDestroy() {
         super.onDestroy()
+        running.set(false)
         try {
             stopLogSendingTimerCoroutine()
             mediaProjectionApi?.stop()
@@ -185,6 +191,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    // SGX-015: Remove the recursive self-start that caused MqttClientService to start itself again.
+    // Only create the notification channel and call startForeground().
     private fun startForegroundService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -192,13 +200,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             ).apply {
                 description = "Notification channel for SignageX"
             }
-
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                 .createNotificationChannel(channel)
-
-            startForegroundService(Intent(this, MqttClientService::class.java))
-        } else {
-            startService(Intent(this, MqttClientService::class.java))
         }
 
         val notification = Builder(this, CHANNEL_ID).setContentTitle("SignageX Service")
@@ -253,6 +256,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         mPref.putString(PREF_DEVICE_CODE, topic)
         mqttClientHelper.subscribe(topic, onSuccess = {
             publishPlayerInformation(topic)
+            // SGX-026: Start periodic tasks HERE — only after we have a confirmed valid player code.
+            // This is the guaranteed post-session-creation point, avoiding the race with onStartCommand().
+            startLogSendingTimerCoroutine(topic, 10)
+            startSendingResourceUsagePeriodically(topic)
         }, onFailed = {
             Log.d(TAG, "Failed to subscribe to topic: $topic")
         })
@@ -365,7 +372,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         })
     }
 
+    private var resourceUsageJob: Job? = null
+
     private fun startLogSendingTimerCoroutine(topic: String, interval: Long = 5000L) {
+        // SGX-027: Guard against duplicate timers — cancel existing before starting new.
+        if (logSendingJob?.isActive == true) {
+            Log.d(TAG, "Log sending timer already running, skipping duplicate start")
+            return
+        }
+        logSendingJob?.cancel()
         logSendingJob = CoroutineScope(IO).launch {
             while (isActive) {
                 sendPendingLogsToMqtt(topic)
@@ -386,17 +401,21 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
 
     private fun startSendingResourceUsagePeriodically(topic: String) {
-        asyncScope.launch {
+        // SGX-027: Guard against duplicate timers on repeated onStartCommand() calls.
+        if (resourceUsageJob?.isActive == true) {
+            Log.d(TAG, "Resource usage timer already running, skipping duplicate start")
+            return
+        }
+        resourceUsageJob?.cancel()
+        resourceUsageJob = asyncScope.launch {
             try {
                 while (isActive) {
-
                     try {
                         if (mqttClientHelper.isConnected()) sendResourceUsageToMqtt(topic)
                         Log.i(TAG, "Resources send successfully to $topic")
                     } catch (e: Exception) {
                         Log.e(TAG, "Error in resource usage collection cycle: ${e.message}", e)
                     }
-
                     delay(5 * 60 * 1000L)
                 }
             } catch (e: Exception) {

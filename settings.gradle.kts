@@ -10,7 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        jcenter()
+        // SGX-018: Removed deprecated jcenter() — sunset May 2021, replaced by Maven Central
         maven("https://jitpack.io")
     }
 }

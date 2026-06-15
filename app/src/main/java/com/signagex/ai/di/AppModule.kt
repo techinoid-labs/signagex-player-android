@@ -3,7 +3,6 @@ package com.signagex.ai.di
 import android.app.Application
 import android.content.Context
 import com.signagex.ai.data.mqtt.MqttClientHelper
-import com.signagex.ai.data.remote.ApiService
 import com.signagex.ai.data.repository.Repository
 import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.restriction.CampaignScheduler
@@ -15,28 +14,13 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import retrofit2.Retrofit
-import retrofit2.converter.gson.GsonConverterFactory
 import javax.inject.Singleton
 
+// SGX-006 / SGX-022: Removed dead ngrok BASE_URL, unused getApiService() and getRepository().
+// All API calls use Repository.apiService (singleton object) directly. No Hilt DI needed for it.
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
-    private const val BASE_URL = "https://225c-182-191-74-193.ngrok-free.app/player/connection/"
-
-    @Provides
-    fun getApiService(): ApiService {
-        return Retrofit.Builder()
-            .baseUrl(BASE_URL)
-            .addConverterFactory(GsonConverterFactory.create())
-            .build()
-            .create(ApiService::class.java)
-    }
-
-    @Provides
-    fun getRepository(apiService: ApiService): Repository {
-        return Repository
-    }
 
     @Provides
     @Singleton

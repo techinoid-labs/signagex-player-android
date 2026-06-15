@@ -96,7 +96,7 @@ object PlayerSettings {
         }
     }
 
-    fun applySettings(settings: Setting) {
+    fun applySettings(settings: Setting, activity: android.app.Activity? = null) {
         settings.volume.let {
             Log.d(TAG, "volume $it")
             setVolume(it)
@@ -134,17 +134,21 @@ object PlayerSettings {
         }
         settings.keep_screen_powered_on.let {
             if (it != null) {
-                applyScreenPowerMode(appContext, it)
-                Log.d(TAG, "ScreenPowerMode $it")
+                // SGX-012: applyScreenPowerMode requires an Activity to set window flags.
+                // Pass the calling Activity if available, otherwise log and skip.
+                if (activity != null) {
+                    applyScreenPowerMode(activity, it)
+                    Log.d(TAG, "ScreenPowerMode $it")
+                } else {
+                    Log.w(TAG, "ScreenPowerMode skipped: Activity reference not provided")
+                }
             } else {
-
-                Log.e("PlayerSettings", "ScreenPowerMode is null")
+                Log.e(TAG, "ScreenPowerMode is null")
             }
         }
-            settings.hide_no_campaign_messages?.let {
-                Log.d(TAG, "hide helpful notify $it")
-//                noContentFragment.updateContentVisibility()
-            }
+        settings.hide_no_campaign_messages?.let {
+            Log.d(TAG, "hide helpful notify $it")
+        }
 
 
     }
@@ -160,14 +164,6 @@ object PlayerSettings {
             Log.e(TAG, "Failed to set volume: ${e.message}")
         }
     }
-
-//    private fun setVolume(volumeLevel: Int) {
-//        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-//        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-//        val newVolume = (maxVolume * (volumeLevel / 100.0)).toInt()
-//        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVolume, 0)
-//        Log.d(TAG, "Volume set to: $newVolume")
-//    }
 
     private fun convertBrightness(value: Int): Int {
         return (value.coerceIn(0, 100) * 255 / 100).toInt()
@@ -370,23 +366,25 @@ object PlayerSettings {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
             if (mute) {
-
                 audioManager.setStreamVolume(
                     AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI
                 )
-                Log.d("PlayerSettings", "Audio muted")
+                Log.d(TAG, "Audio muted")
             } else {
-                // Unmute the audio
+                // SGX-011: Actually restore the volume when unmuting.
+                // Restores to 50% of max volume as a sensible default.
                 val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-//                val desiredVolume = (maxVolume * 0.5).toInt() // Example: setting volume to 50% of max
-//                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC,  AudioManager.FLAG_SHOW_UI)
-                Log.d("PlayerSettings", "Audio unmuted. Volume set to: ")
+                val restoredVolume = (maxVolume * 0.5).toInt()
+                audioManager.setStreamVolume(
+                    AudioManager.STREAM_MUSIC, restoredVolume, AudioManager.FLAG_SHOW_UI
+                )
+                Log.d(TAG, "Audio unmuted. Volume restored to: $restoredVolume (50% of max $maxVolume)")
             }
             val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            Log.d("PlayerSettings", "Current volume level: $currentVolume")
+            Log.d(TAG, "Current volume level: $currentVolume")
         } catch (e: Exception) {
             e.printStackTrace()
-            Log.e("PlayerSettings", "Error handling audio settings", e)
+            Log.e(TAG, "Error handling audio settings", e)
         }
     }
 
@@ -480,14 +478,15 @@ object PlayerSettings {
         ALWAYS, WHEN_CONNECTED_TO_POWER, NEVER
     }
 
-    fun applyScreenPowerMode(context: Context, mode: String?) {
-
+    // SGX-012: Accept an explicit Activity reference so FLAG_KEEP_SCREEN_ON can be applied
+    // to the window. Previously used `context as? Activity` which always returned null when
+    // called from a Service/ViewModel with applicationContext.
+    fun applyScreenPowerMode(activity: Activity, mode: String?) {
         if (mode.isNullOrEmpty()) {
-            Log.e("PlayerSettings", "ScreenPowerMode is null or empty")
+            Log.e(TAG, "ScreenPowerMode is null or empty")
             return
         }
 
-        val activity = context as? Activity ?: return
         val window = activity.window
 
         when (mode) {
@@ -496,8 +495,7 @@ object PlayerSettings {
             }
 
             ScreenPowerMode.WHEN_CONNECTED_TO_POWER.toString() -> {
-
-                if (isConnectedToPower(context)) {
+                if (isConnectedToPower(activity)) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -505,13 +503,11 @@ object PlayerSettings {
             }
 
             ScreenPowerMode.NEVER.toString() -> {
-
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
 
             else -> {
-
-                Log.e("PlayerSettings", "Invalid ScreenPowerMode value: $mode")
+                Log.e(TAG, "Invalid ScreenPowerMode value: $mode")
             }
         }
     }

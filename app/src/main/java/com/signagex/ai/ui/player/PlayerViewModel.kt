@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance
 import com.google.gson.Gson
 import com.signagex.ai.data.PlayerSettings
@@ -68,7 +69,8 @@ class PlayerViewModel @Inject constructor(
         ) : UIManager()
     }
 
-    val _uiManager = MutableLiveData<UIManager>()
+    // SGX-008: Backing property is private — external access only via uiObserver()
+    private val _uiManager = MutableLiveData<UIManager>()
 
     private val appReceiver = AppReceiver()
     private val networkReceiver = NetworkReceiver(this)
@@ -139,11 +141,20 @@ class PlayerViewModel @Inject constructor(
         return _uiManager
     }
 
+    /** Called by NetworkReceiver when connectivity is lost. */
+    fun showConnectingScreen() {
+        _uiManager.postValue(UIManager.ConnectingScreen)
+    }
+
 
     override fun onCleared() {
         super.onCleared()
         cancelDuration()
         cancelInteractivityTimeout()
+
+        // SGX-007: Unregister broadcast receivers to prevent memory leaks
+        try { getInstance(application).unregisterReceiver(appReceiver) } catch (e: Exception) {}
+        try { application.unregisterReceiver(networkReceiver) } catch (e: Exception) {}
 
         // Clean up campaign scheduler
         try {
@@ -155,8 +166,8 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun startSession() {
-        startSignage()
+    fun startSession(activity: android.app.Activity? = null) {
+        startSignage(activity = activity)
         registerReceiver()
         startService()
 
@@ -171,7 +182,7 @@ class PlayerViewModel @Inject constructor(
     }
 
 
-    fun startSignage(fromBroadCast: Boolean = false) {
+    fun startSignage(fromBroadCast: Boolean = false, activity: android.app.Activity? = null) {
         cancelDuration()
 
         val details = mPref.getString(PREF_DEVICE_DETAILS)
@@ -189,7 +200,7 @@ class PlayerViewModel @Inject constructor(
         if (data.settings != null) {
            if (!Utils.isFireTVDevice(application)) {
                Log.i(TAG, "device is not firStick apply settings ....")
-               PlayerSettings.applySettings(data.settings)
+               PlayerSettings.applySettings(data.settings, activity)
            }
             data.settings.screen_rotation?.let {
                 val rotation = data.settings.screen_rotation
@@ -246,7 +257,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun startService() {
-        if (MqttClientService.isRunning(application)) return
+        if (MqttClientService.isRunning()) return
 
         val serviceIntent = Intent(application, MqttClientService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -437,8 +448,8 @@ class PlayerViewModel @Inject constructor(
 
     private fun setDuration(duration: Int) {
         durationJob?.cancel()
-
-        durationJob = CoroutineScope(Dispatchers.IO).launch {
+        // SGX-007: Use viewModelScope instead of bare CoroutineScope to prevent leaks
+        durationJob = viewModelScope.launch(Dispatchers.IO) {
             val durationMillis = duration * 1000L
             delay(durationMillis)
             withContext(Dispatchers.Main) { displayNextCampaign() }
@@ -678,11 +689,24 @@ class PlayerViewModel @Inject constructor(
             val nextInteractivity = interactivityQueue.removeAt(0)
             Log.d(TAG, "Playing interactivity: $nextInteractivity")
 
-            playInteractivity(nextInteractivity) // Ensure UI updates properly
+            playInteractivity(nextInteractivity)
 
-            // Get interactivity duration
-            val durationMillis = 10000L // Hardcoded for now, replace with real value
-            Log.d(TAG, "⏳ Interactivity duration: $durationMillis ms")
+            // SGX-013: Read actual interactivity duration instead of hardcoded 10000L
+            val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
+            val durationMillis = try {
+                val interactivityData = com.google.gson.Gson().fromJson(interactivityJson, InteractivityData::class.java)
+                val totalDuration = interactivityData?.interactivity
+                    ?.flatMap { it.triggers }
+                    ?.flatMap { it.content }
+                    ?.flatMap { it.zones }
+                    ?.flatMap { it.mediaItems }
+                    ?.sumOf { it.settings?.duration ?: 0 } ?: 0
+                if (totalDuration > 0) totalDuration * 1000L else 10_000L // fallback 10s
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read interactivity duration, using 10s default: ${e.message}")
+                10_000L
+            }
+            Log.d(TAG, "Interactivity duration: $durationMillis ms")
 
             Handler(Looper.getMainLooper()).postDelayed({
                 Log.d(TAG, "Interactivity completed. Checking next.")

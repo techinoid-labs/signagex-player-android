@@ -178,7 +178,7 @@ class ResourceUsageCollector(private val context: Context) {
                 getDeviceTemperature()
             } catch (e: Exception) {
                 Log.e("ResourceUsageCollector", "Error getting temperature: ${e.message}", e)
-                0.0f
+                null
             }
 
             val mqttStats = try {
@@ -236,7 +236,7 @@ class ResourceUsageCollector(private val context: Context) {
                         put("level", batteryInfo.second)
                     })
                     put("temperature", JSONObject().apply {
-                        put("value", temperature)
+                        if (temperature != null) put("value", temperature) else put("value", JSONObject.NULL)
                     })
                 }
             } catch (e: Exception) {
@@ -321,17 +321,22 @@ class ResourceUsageCollector(private val context: Context) {
 
 
 
-    // Get device temperature (from thermal sensors or sysfs)
-    fun getDeviceTemperature(): Float {
-        var temperature = 0.0f
-        try {
+    // SGX-028: One-time failure flag prevents repeated SELinux AVC denials (~36/hr on enforcing devices).
+    // Returns null when temperature is unavailable instead of 0.0f (misleading).
+    private var temperatureUnavailable = false
+
+    fun getDeviceTemperature(): Float? {
+        if (temperatureUnavailable) return null
+        return try {
             val reader = BufferedReader(FileReader("/sys/class/thermal/thermal_zone0/temp"))
-            temperature = reader.readLine().toFloat() / 1000  // Temperature is in millidegrees Celsius
+            val temp = reader.readLine().toFloat() / 1000
             reader.close()
+            temp
         } catch (e: Exception) {
-            Log.e("Temperature", "Error reading temperature: ${e.message}")
+            temperatureUnavailable = true  // Stop retrying to avoid SELinux AVC log spam
+            Log.w("Temperature", "Temperature reading unavailable (SELinux or hardware): ${e.message}")
+            null
         }
-        return temperature
     }
 
 
@@ -517,7 +522,10 @@ class ResourceUsageCollector(private val context: Context) {
             // Log the raw data being read from /proc/stat
             Log.d("CPU Stats", "Raw CPU Stat Line: $line")
 
-            val parts = line.split(" ")
+            // SGX-029: Use whitespace-split regex instead of single-space split.
+            // /proc/stat uses double spaces after "cpu" (e.g. "cpu  4302170 66811 ..."),
+            // so split(" ") produced ["cpu", "", "4302170", ...] shifting all values by one index.
+            val parts = line.trim().split("\\s+".toRegex())
 
             // Ensure we are getting the expected number of parts (10 values)
             if (parts.size < 10) {
