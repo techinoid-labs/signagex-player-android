@@ -30,6 +30,8 @@ import com.signagex.ai.domain.model.interactivity.InteractivityData
 import com.signagex.ai.networks.NetworkReceiver
 import com.signagex.ai.ui.fragments.download.DownloadHelper
 import com.signagex.ai.utils.FileUtils
+import com.signagex.ai.utils.LogLevel
+import com.signagex.ai.utils.LogQueueManager
 import com.signagex.ai.utils.Utils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +51,7 @@ class PlayerViewModel @Inject constructor(
     private val mPref: SharedPrefsHelper,
     private val restrictionEngine: RestrictionEngine,
     private val campaignScheduler: CampaignScheduler,
+    private val logManager: LogQueueManager,
 ) : ViewModel() {
     companion object {
         private const val TAG = "PlayerViewModel"
@@ -78,6 +81,7 @@ class PlayerViewModel @Inject constructor(
 
     // Current playing campaign ID for tracking
     private var currentPlayingCampaignId: String? = null
+    @Volatile private var isDisplayingCampaign = false
 
     // Campaign validity listener
     private val validityListener = object : CampaignScheduler.CampaignValidityListener {
@@ -184,6 +188,8 @@ class PlayerViewModel @Inject constructor(
 
     fun startSignage(fromBroadCast: Boolean = false, activity: android.app.Activity? = null) {
         cancelDuration()
+        // SGX-045: Reset playing ID so campaign re-display is not blocked after republish
+        currentPlayingCampaignId = null
 
         val details = mPref.getString(PREF_DEVICE_DETAILS)
         val playlistResponseDetails = mPref.getString(PREF_DEVICE_PLAYLIST)
@@ -223,6 +229,7 @@ class PlayerViewModel @Inject constructor(
             val campaigns = mPlaylist.getCampaignList()
 
             Log.d(TAG, "total_campaigns: ${campaigns.size}")
+            logManager.addLog("player_logs", "Loaded ${campaigns.size} campaign(s)", LogLevel.INFO, "")
 
             if (campaigns.isEmpty()) {
                 _uiManager.value = UIManager.NoContentScreen
@@ -267,15 +274,40 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * SGX-050: Silently re-download web-app files in the background.
+     * Previously this deleted the cached file and showed DownloadingScreen,
+     * which destroyed the currently-playing WebView → blank white screen.
+     * Now we just re-download (DownloadManager overwrites) without interrupting display.
+     */
     private fun verifyWebAppUpdates(campaigns: List<Campaign>) {
         val mediaList = DownloadHelper.getWebApps(campaigns, application)
+        if (mediaList.isEmpty()) return
+
+        Log.i(TAG, "verifyWebAppUpdates: silently re-downloading ${mediaList.size} web-app(s)")
+
+        // Delete old files and re-download silently — no DownloadScreen
         for (media in mediaList) {
             val filePath =
                 File(FileUtils.getFilePath(FileUtils.getFileNameFromUrl(media), application))
-            if (filePath.exists()) Log.d(TAG, "${filePath.delete()}")
+            if (filePath.exists()) {
+                filePath.delete()
+                Log.d(TAG, "Deleted cached webapp for refresh: ${filePath.name}")
+            }
         }
-        Log.i(TAG, "verifyWebAppUpdates: ${mediaList.size}")
-       if (mediaList.isNotEmpty()) _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
+
+        // Enqueue downloads silently in background — no UI interruption
+        viewModelScope.launch {
+            try {
+                com.signagex.ai.data.downloader.DownloadManagerHelper.enqueueDownloads(
+                    application, mediaList
+                ) { completed, total ->
+                    Log.d(TAG, "Background webapp download: $completed/$total")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Background webapp download failed: ${e.message}", e)
+            }
+        }
     }
 
     private inner class AppReceiver : BroadcastReceiver() {
@@ -330,33 +362,47 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun displayNextCampaign() {
-        // Find the next scheduled campaign
-        val scheduledCampaign = findNextScheduledCampaign()
-
-        if (scheduledCampaign == null) {
-            Log.w(TAG, "No scheduled campaigns found")
-            currentPlayingCampaignId = null
-            _uiManager.value = UIManager.NoContentScreen
+        // SGX-045: Prevent concurrent re-entry from validity listener + duration timer
+        if (isDisplayingCampaign) {
+            Log.w(TAG, "displayNextCampaign() already in progress, skipping")
             return
         }
+        isDisplayingCampaign = true
+        try {
+            // Find the next scheduled campaign
+            val scheduledCampaign = findNextScheduledCampaign()
 
-        // Update current playing campaign ID
-        currentPlayingCampaignId = scheduledCampaign.campaign_id
-
-        Log.i(
-            TAG,
-            "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
-        )
-        _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
-        scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
-            Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
-            if (mPlaylist.getCampaignList().size == 1) {
-                setDuration(Int.MAX_VALUE)
-            } else {
-                setDuration(it)
+            if (scheduledCampaign == null) {
+                Log.w(TAG, "No scheduled campaigns found")
+                currentPlayingCampaignId = null
+                _uiManager.value = UIManager.NoContentScreen
+                return
             }
+
+            // Note: We no longer skip re-display for same campaign — startSignage()
+            // resets currentPlayingCampaignId when new data arrives via MQTT.
+
+            // Update current playing campaign ID
+            currentPlayingCampaignId = scheduledCampaign.campaign_id
+
+            Log.i(
+                TAG,
+                "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
+            )
+            _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
+            logManager.addLog("player_logs", "Playing campaign: ${scheduledCampaign.campaign_name} (${scheduledCampaign.campaign_id})", LogLevel.INFO, "")
+            scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
+                Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
+                if (mPlaylist.getCampaignList().size == 1) {
+                    setDuration(Int.MAX_VALUE)
+                } else {
+                    setDuration(it)
+                }
+            }
+            Log.i(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
+        } finally {
+            isDisplayingCampaign = false
         }
-        Log.i(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
     }
 
     private fun stopCurrentCampaignGracefully() {
@@ -448,6 +494,11 @@ class PlayerViewModel @Inject constructor(
 
     private fun setDuration(duration: Int) {
         durationJob?.cancel()
+        // SGX-045: Int.MAX_VALUE means "play forever" — no timer needed
+        if (duration == Int.MAX_VALUE) {
+            Log.d(TAG, "Duration is MAX_VALUE (single campaign), no timer needed")
+            return
+        }
         // SGX-007: Use viewModelScope instead of bare CoroutineScope to prevent leaks
         durationJob = viewModelScope.launch(Dispatchers.IO) {
             val durationMillis = duration * 1000L

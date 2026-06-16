@@ -42,7 +42,8 @@ class LogQueueManager {
         logQueue.add(logEntry)
         onNewLogCallback?.invoke(logEntry) // Notify observers
         Log.d("LogQueueManager", "Log added: $logEntry")
-        retrieveLogs()
+        // SGX-046: Removed retrieveLogs() call — it was draining the queue immediately,
+        // causing sendPendingLogsToMqtt() to always find an empty queue.
     }
 
 

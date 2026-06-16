@@ -24,7 +24,7 @@ import com.signagex.ai.playlist.MediaPlaylist
 import com.signagex.ai.playlist.ZoneManager.nestedFrameLayout
 import com.signagex.ai.ui.fragments.BaseFragment
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -72,6 +72,13 @@ class ZoneFragment : Fragment(), IPlaylistController {
         super.onStop()
         durationJob?.cancel()
         removeAllFragments(childFragmentManager)
+    }
+
+    override fun onDestroyView() {
+        durationJob?.cancel()
+        durationJob = null
+        pendingAdPlay = null
+        super.onDestroyView()
     }
 
     private fun handeZone(campaignZone: CampaignZone) {
@@ -154,7 +161,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         // No timer needed — just keep the current content displayed.
         if (duration == Int.MAX_VALUE) return
 
-        durationJob = CoroutineScope(Dispatchers.IO).launch {
+        durationJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             delay(duration * 1000L)
             Log.d(TAG, "display next frame !!!!")
             withContext(Dispatchers.Main) {
@@ -221,7 +228,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
 
         // SGX-041: Load zones SEQUENTIALLY in a single coroutine — delays cannot collapse
-        CoroutineScope(Dispatchers.Main).launch {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
             for ((index, pair) in zoneLayouts.withIndex()) {
                 val (zone, layoutId) = pair
 

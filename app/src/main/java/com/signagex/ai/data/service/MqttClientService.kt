@@ -156,7 +156,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         if (!topic.isNullOrEmpty()) {
             // SGX-032: Interval is in milliseconds — 10_000 = 10 seconds. Was "10" (10ms), causing
             // the log queue to be polled 100x/sec, draining logs before they could accumulate.
-            startLogSendingTimerCoroutine(topic, 10_000L)
+            startLogSendingTimerCoroutine(topic, 30_000L)
             startSendingResourceUsagePeriodically(topic)
         } else {
             Log.w(TAG, "Device code not yet available — periodic tasks will start after session is established")
@@ -172,7 +172,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             }
         }
 
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -216,9 +216,11 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private fun createMqttConnection(topic: String) {
         mqttClientHelper.connect(onConnected = {
             Log.i(TAG, "mqtt connection build successfully.")
+            logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
             subscribeToPlayerCodeTopic(topic)
         }, onConnectionLost = { cause ->
             Log.i(TAG, "Connection lost: $cause")
+            logManager.addLog("player_logs", "MQTT connection lost: $cause", com.signagex.ai.utils.LogLevel.ERROR, "")
         }, onMessageReceived = { topic_, message ->
             Log.i(TAG, "onMessageReceived: topic = $topic, message = $message")
             parseMessage(message)
@@ -505,17 +507,30 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     private fun createSession() {
         asyncScope.launch {
-            val requestBody = createRequestBody()
-            val result = withContext(IO) { sendPlayerInformationRequest(requestBody) }
+            var retries = 0
+            val maxRetries = 5
+            while (retries < maxRetries) {
+                val requestBody = createRequestBody()
+                val result = withContext(IO) { sendPlayerInformationRequest(requestBody) }
 
-            result?.body()?.let {
-                mPref.putString(PREF_DEVICE_DETAILS, Gson().toJson(it))
-                sendBroadCast()
-                it.player_code.let { code -> createMqttConnection(code) }
-                Log.i(TAG, "API response received ...! ${result.raw().message}")
+                result?.body()?.let {
+                    mPref.putString(PREF_DEVICE_DETAILS, Gson().toJson(it))
+                    sendBroadCast()
+                    it.player_code.let { code -> createMqttConnection(code) }
+                    Log.i(TAG, "API response received ...! ${result.raw().message}")
+                    Log.d(TAG, "postPlayerConnection Api response ${result.body()}")
+                    return@launch  // Success — exit retry loop
+                }
+
+                Log.d(TAG, "postPlayerConnection Api response ${result?.body()}")
+                retries++
+                if (retries < maxRetries) {
+                    val delayMs = minOf(5000L * (1L shl (retries - 1)), 30000L)
+                    Log.w(TAG, "createSession failed, retrying ($retries/$maxRetries) in ${delayMs / 1000}s")
+                    delay(delayMs)
+                }
             }
-
-            Log.d(TAG, "postPlayerConnection Api response ${result?.body()}")
+            Log.e(TAG, "createSession: exhausted all $maxRetries retries")
         }
     }
 

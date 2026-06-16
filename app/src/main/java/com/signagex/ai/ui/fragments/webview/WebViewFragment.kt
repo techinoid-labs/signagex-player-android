@@ -1,6 +1,8 @@
 package com.signagex.ai.ui.fragments.webview
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -17,6 +19,13 @@ import com.signagex.ai.utils.FileUtils.getFilePath
 class WebViewFragment : BaseFragment() {
 
     private var webView: WebView? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    // SGX-049: Retry loading if page renders blank (contentHeight == 0)
+    private var loadRetryCount = 0
+    private val maxLoadRetries = 3
+    private val retryDelayMs = 1000L
+    private var currentUrl: String? = null
 
     companion object {
         private const val TAG = "WebViewFragment"
@@ -34,11 +43,13 @@ class WebViewFragment : BaseFragment() {
 
     override fun onStop() {
         super.onStop()
-//        releaseWebViewResources()
+        // SGX-050: Don't destroy WebView here — it's still attached to the window.
+        // releaseWebViewResources() is called in onDestroyView() instead.
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        handler.removeCallbacksAndMessages(null)
         releaseWebViewResources()
     }
 
@@ -56,10 +67,29 @@ class WebViewFragment : BaseFragment() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     Log.d(TAG, "Navigating to URL: $url")
-                    // Return false to let the WebView handle the URL natively.
-                    // Previously this called view.loadUrl(url) and returned true,
-                    // which caused an infinite reload loop for file:// URLs.
                     return false
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    // SGX-049: Check if page rendered content or is blank.
+                    // After DownloadManager completes, the file may not be fully flushed.
+                    // WebView loads an empty/partial file → blank white page.
+                    handler.postDelayed({
+                        val wv = webView ?: return@postDelayed
+                        if (wv.contentHeight == 0 && loadRetryCount < maxLoadRetries) {
+                            loadRetryCount++
+                            Log.w(TAG, "Page loaded blank (contentHeight=0), retrying ($loadRetryCount/$maxLoadRetries) in ${retryDelayMs}ms")
+                            handler.postDelayed({
+                                currentUrl?.let { urlToLoad ->
+                                    Log.d(TAG, "Retrying load: $urlToLoad")
+                                    webView?.loadUrl(urlToLoad)
+                                }
+                            }, retryDelayMs)
+                        } else if (wv.contentHeight > 0) {
+                            Log.d(TAG, "Page loaded successfully (contentHeight=${wv.contentHeight})")
+                        }
+                    }, 300) // small delay to let WebView measure content
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -77,9 +107,15 @@ class WebViewFragment : BaseFragment() {
             val urlToLoad = if (mediaData.mediaType == FragmentFactory.WEB_APP_INSTANCE) {
                 val filePath = getFilePath(mediaData.mediaUrl ?: "", requireActivity())
                 val file = java.io.File(filePath)
-                
+
                 if (file.exists()) {
-                    Log.d(TAG, "Loading web-app-instance from cache: $filePath")
+                    // SGX-049: Wait for file to have content (DownloadManager may not have flushed yet)
+                    if (file.length() == 0L) {
+                        Log.w(TAG, "Web-app-instance file exists but is empty (0 bytes), waiting for flush...")
+                        handler.postDelayed({ loadUrl() }, 500)
+                        return
+                    }
+                    Log.d(TAG, "Loading web-app-instance from cache: $filePath (${file.length()} bytes)")
                     "file://$filePath"
                 } else {
                     Log.w(TAG, "Web-app-instance file not found in cache, loading from URL: ${mediaData.mediaUrl}")
@@ -87,25 +123,23 @@ class WebViewFragment : BaseFragment() {
                 }
             } else {
                 val mediaUrl = mediaData.mediaUrl ?: ""
-                // SGX-033: Check if URL is a remote URL — load directly without file path resolution.
-                // For local/downloaded content, resolve the file path and add the file:// prefix.
-                // Previously, local file paths were missing the file:// prefix (e.g. "/storage/...")
-                // which caused unreliable rendering in WebView.
                 if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
                     val filePath = getFilePath(mediaUrl, requireActivity())
                     val file = java.io.File(filePath)
                     if (file.exists()) {
                         "file://$filePath"
                     } else {
-                        mediaUrl  // Fallback to remote URL if file not cached
+                        mediaUrl
                     }
                 } else {
                     val filePath = getFilePath(mediaUrl, requireActivity())
                     "file://$filePath"
                 }
             }
-            
+
             if (urlToLoad != null) {
+                currentUrl = urlToLoad
+                loadRetryCount = 0
                 Log.d(TAG, "Loading URL: $urlToLoad")
                 webView?.loadUrl(urlToLoad)
             } else {
@@ -115,8 +149,10 @@ class WebViewFragment : BaseFragment() {
     }
 
     private fun releaseWebViewResources() {
-        webView?.apply {
+        val wv = webView ?: return
+        wv.apply {
             stopLoading()
+            loadUrl("about:blank")
             webChromeClient = null
             removeAllViews()
             destroy()
@@ -133,3 +169,4 @@ class WebViewFragment : BaseFragment() {
         }
     }
 }
+

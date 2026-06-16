@@ -6,6 +6,7 @@ import com.signagex.ai.data.restriction.TimePlanner
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -14,28 +15,36 @@ class AdSlotScheduleEvaluator @Inject constructor(
     private val timePlanner: TimePlanner,
     private val playCounterStore: AdSlotPlayCounterStore,
 ) {
-    private val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    private val timeFormatters = listOf(
-        SimpleDateFormat("HH:mm:ss", Locale.US),
-        SimpleDateFormat("HH:mm", Locale.US),
+    // SGX-048: Server sends times in UTC — parse as UTC, then convert to device local.
+    private val utcTimeZone = TimeZone.getTimeZone("UTC")
+    private val localTimeZone = TimeZone.getDefault()
+
+    private val dateFormatterUtc = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = utcTimeZone
+    }
+    private val timeFormattersUtc = listOf(
+        SimpleDateFormat("HH:mm:ss", Locale.US).apply { timeZone = utcTimeZone },
+        SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = utcTimeZone },
     )
 
-    init {
-        dateFormatter.timeZone = java.util.TimeZone.getDefault()
-        timeFormatters.forEach { it.timeZone = java.util.TimeZone.getDefault() }
+    // For debug logging only
+    private val localTimeFormat = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
+        timeZone = localTimeZone
+    }
+    private val localDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = localTimeZone
     }
 
     fun shouldPlay(slot: AdSlotPayload): Boolean {
         playCounterStore.syncBaseline(slot)
 
+        // SGX-045: skip_playback flag is ignored — time-based scheduling controls playback.
         if (slot.skip_playback) {
-            Log.d(TAG, "skip_playback=true for ${slot.slot_timeline_id}")
-            return false
+            Log.d(TAG, "skip_playback=true for ${slot.slot_timeline_id}, ignoring — using time-based scheduling")
         }
 
         if (!isLiveStatus(slot.status) || !isLiveStatus(slot.flight_status)) {
-            Log.d(TAG, "slot not live: status=${slot.status} flight=${slot.flight_status}")
-            return false
+            Log.d(TAG, "slot status: status=${slot.status} flight=${slot.flight_status} (non-cancelled statuses allowed)")
         }
 
         if (!isWithinFlightDates(slot)) {
@@ -74,44 +83,62 @@ class AdSlotScheduleEvaluator @Inject constructor(
             return false
         }
 
+        Log.d(TAG, "ad slot ${slot.slot_timeline_id} allowed to play (time-based)")
         return true
     }
 
+    /**
+     * SGX-045: Status check is permissive — only "cancelled" blocks playback.
+     * "pending", "live", null/blank all allow playback since time-based scheduling
+     * (flight dates/times) is the primary gate.
+     */
     private fun isLiveStatus(status: String?): Boolean {
         if (status.isNullOrBlank()) return true
-        return status.equals("live", ignoreCase = true)
+        return !status.equals("cancelled", ignoreCase = true)
     }
 
     private fun isWithinFlightDates(slot: AdSlotPayload): Boolean {
         val start = slot.start_date ?: return true
         val end = slot.end_date ?: return true
-        val startCal = parseDate(start) ?: return false
-        val endCal = parseDate(end) ?: return false
+        val startCal = parseDateUtcToLocal(start) ?: return false
+        val endCal = parseDateUtcToLocal(end) ?: return false
+        Log.d(TAG, "flight dates: start=${localDateFormat.format(startCal.time)} end=${localDateFormat.format(endCal.time)} (UTC→local)")
         return timePlanner.isDateInRange(startCal, endCal)
     }
 
     private fun isWithinFlightTimes(slot: AdSlotPayload): Boolean {
         val start = slot.start_time ?: return true
         val end = slot.end_time ?: return true
-        val startCal = parseTime(start) ?: return false
-        val endCal = parseTime(end) ?: return false
+        val startCal = parseTimeUtcToLocal(start) ?: return false
+        val endCal = parseTimeUtcToLocal(end) ?: return false
+        Log.d(TAG, "flight times: UTC ${start}-${end} → local ${localTimeFormat.format(startCal.time)}-${localTimeFormat.format(endCal.time)}")
         return timePlanner.isTimeInRange(startCal, endCal)
     }
 
-    private fun parseDate(dateStr: String): Calendar? {
+    /**
+     * SGX-048: Parse date string as UTC, convert to device-local Calendar for comparison.
+     */
+    private fun parseDateUtcToLocal(dateStr: String): Calendar? {
         return try {
-            val date = dateFormatter.parse(dateStr.trim()) ?: return null
-            Calendar.getInstance().apply { time = date }
+            val date = dateFormatterUtc.parse(dateStr.trim()) ?: return null
+            Calendar.getInstance(localTimeZone).apply { time = date }
         } catch (e: Exception) {
             null
         }
     }
 
-    private fun parseTime(timeStr: String): Calendar? {
-        for (formatter in timeFormatters) {
+    /**
+     * SGX-048: Parse time string as UTC, convert to device-local Calendar.
+     * The time is converted from UTC to local timezone (e.g., 15:36 UTC → 20:36 PKT).
+     * Date fields are reset to epoch for time-only comparison.
+     */
+    private fun parseTimeUtcToLocal(timeStr: String): Calendar? {
+        for (formatter in timeFormattersUtc) {
             try {
                 val date = formatter.parse(timeStr.trim()) ?: continue
-                return Calendar.getInstance().apply {
+                // date is now a Date object representing that time in UTC.
+                // Create a Calendar in local timezone — the hour/minute will auto-convert.
+                return Calendar.getInstance(localTimeZone).apply {
                     time = date
                     set(Calendar.YEAR, 1970)
                     set(Calendar.MONTH, Calendar.JANUARY)
@@ -128,3 +155,4 @@ class AdSlotScheduleEvaluator @Inject constructor(
         private const val TAG = "AdSlotScheduleEvaluator"
     }
 }
+
