@@ -10,7 +10,9 @@ import android.view.ViewGroup
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.signagex.ai.R
@@ -23,18 +25,13 @@ import com.signagex.ai.utils.FileUtils.getFilePath
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 
-/**
- * SGX-040: ExoPlayerFragment now uses ExoPlayerPool to limit concurrent
- * hardware MediaCodec instances. If the pool is at capacity, the fragment
- * waits for a slot to open (shows nothing until a player is available).
- */
 @AndroidEntryPoint
 class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
-    private var mExoPlayer: ExoPlayer? = null
-    // SGX-034: Guard against double release
+    private lateinit var mExoPlayer: ExoPlayer
+    // SGX-034: Guard against double release. Both onStop() and onDestroyView() call releasePlayer(),
+    // so without this flag the player gets released twice per lifecycle (observed 58 releases for 22 videos).
     private var isReleased = false
-    private var isWaitingForPlayer = false
 
     private var durationJob: Job? = null
     private lateinit var mPlayerView: PlayerView
@@ -45,17 +42,36 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     ): View? {
         val view = inflater.inflate(R.layout.vlc_player_fragment, container, false)
         mPlayerView = view.findViewById(R.id.surface)
+
+//        mPlayerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+
+        val renderersFactory = DefaultRenderersFactory(requireContext())
+            .setEnableDecoderFallback(true)
+
+        mExoPlayer = ExoPlayer.Builder(requireContext())
+            .setRenderersFactory(renderersFactory)
+            .build()
+
+        // SGX-043: Cap video resolution to 1080p to prevent 4K decode OOM.
+        // A 4K hardware decoder allocates ~100MB+ on RK3588.
+        // Downscaling to 1080p cuts decoder memory by ~75%.
+        mExoPlayer.trackSelectionParameters = mExoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setMaxVideoSize(MAX_VIDEO_WIDTH, MAX_VIDEO_HEIGHT)
+            .build()
+
+        mPlayerView.player = mExoPlayer
         mPlayerView.useController = false
+
 
         return view
     }
 
 
-    @UnstableApi
     override fun onResume() {
         super.onResume()
         isReleased = false
-        acquirePlayerAndPlay()
+        createPlayer()
     }
 
     override fun onStop() {
@@ -70,81 +86,34 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         Log.d(TAG, "onDestroyView")
     }
 
-    @UnstableApi
-    private fun acquirePlayerAndPlay() {
-        if (mExoPlayer != null) {
-            // Already have a player — just restart playback
-            createPlayer()
-            return
-        }
-
-        val context = context ?: return
-
-        // SGX-040: Try to acquire from pool
-        val player = ExoPlayerPool.acquire(context)
-        if (player != null) {
-            mExoPlayer = player
-            mPlayerView.player = player
-            Log.d(TAG, "Player acquired from pool. ${ExoPlayerPool.getStats()}")
-            createPlayer()
-        } else {
-            // Pool at capacity — queue and wait
-            isWaitingForPlayer = true
-            Log.i(TAG, "Pool at capacity — queuing. ${ExoPlayerPool.getStats()}")
-
-            ExoPlayerPool.acquireAsync(context) { newPlayer ->
-                Handler(Looper.getMainLooper()).post {
-                    if (isAdded && !isReleased) {
-                        mExoPlayer = newPlayer
-                        mPlayerView.player = newPlayer
-                        isWaitingForPlayer = false
-                        Log.d(TAG, "Player received from queue. ${ExoPlayerPool.getStats()}")
-                        createPlayer()
-                    } else {
-                        // Fragment was destroyed while waiting — release immediately
-                        Log.w(TAG, "Fragment destroyed while waiting for player — releasing back to pool")
-                        ExoPlayerPool.release(newPlayer, context)
-                    }
-                }
-            }
-        }
-    }
-
 
     private fun createPlayer() {
-        val player = mExoPlayer ?: return
-
         media?.let { mediaData ->
             val path = getFilePath(mediaData.mediaUrl, requireActivity())
             val mediaItem = MediaItem.fromUri(path)
 
-            player.setMediaItem(mediaItem)
-            player.addListener(this)
+            mExoPlayer.setMediaItem(mediaItem)
+            mExoPlayer.addListener(this)
 
-            player.prepare()
-            player.play()
+            mExoPlayer.prepare()
+            mExoPlayer.play()
 
             mediaData.settings?.volume?.let { setVolumeForExoPlayer(it) }
         }
     }
 
-    @UnstableApi
     private fun releasePlayer() {
         if (isReleased) return
         isReleased = true
 
-        val player = mExoPlayer ?: return
-
         Log.d(TAG, "Releasing player...")
         try {
-            player.removeListener(this)
-            // SGX-040: Return to pool instead of direct release
-            ExoPlayerPool.release(player, context)
+            mExoPlayer.removeListener(this)
+            mExoPlayer.clearVideoSurface()
+            mExoPlayer.release()
         } catch (e: Exception) {
             Log.e(TAG, "Error releasing player: ${e.message}", e)
         }
-        mExoPlayer = null
-        mPlayerView.player = null
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -163,11 +132,11 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     override fun onPlaybackStateChanged(state: Int) = onExoPlayerStateChanged(state)
 
     private fun setVolumeForExoPlayer(volumeLevel: Int) {
-        val player = mExoPlayer ?: return
         val clampedVolume = volumeLevel.coerceIn(0, 100)
         val normalizedVolume = clampedVolume / 100f
 
-        player.volume = normalizedVolume
+        mExoPlayer.volume = normalizedVolume
+        mExoPlayer.volume = normalizedVolume
 
         Log.d(TAG, "Volume set to: $clampedVolume%")
     }
@@ -193,7 +162,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
             Player.STATE_BUFFERING -> Log.d(TAG, "Player is buffering.")
             Player.STATE_ENDED -> {
                 Log.d(TAG, "video end reached !!!")
-                mExoPlayer?.seekTo(0)
+                mExoPlayer.seekTo(0)
             }
         }
     }
@@ -201,5 +170,8 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
     companion object {
         private const val TAG = "ExoPlayerFragment"
+        // SGX-043: Cap video resolution to prevent 4K decode OOM
+        private const val MAX_VIDEO_WIDTH = 1920
+        private const val MAX_VIDEO_HEIGHT = 1080
     }
 }

@@ -23,7 +23,6 @@ import com.signagex.ai.playlist.IPlaylistController
 import com.signagex.ai.playlist.MediaPlaylist
 import com.signagex.ai.playlist.ZoneManager.nestedFrameLayout
 import com.signagex.ai.ui.fragments.BaseFragment
-import com.signagex.ai.ui.player.PlayerActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -251,12 +250,24 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     continue
                 }
 
-                (activity as? PlayerActivity)?.loadZoneFragment(zone, layoutId)
+                loadNestedZoneFragment(zone, layoutId)
                 val mediaType = zone.mediaItems.firstOrNull()?.mediaType ?: "empty"
                 Log.d(TAG, "Loaded nested zone ${zone.id} (${index + 1}/${zoneLayouts.size}) type=$mediaType")
             }
             Log.i(TAG, "All ${zoneLayouts.size} nested zones loaded")
         }
+    }
+
+    /**
+     * Loads a nested [ZoneFragment] into a container that lives within this fragment's view
+     * hierarchy. Uses [childFragmentManager] because the container FrameLayouts were added to
+     * [mainFrameLayout] — the activity's supportFragmentManager cannot see them.
+     */
+    private fun loadNestedZoneFragment(zone: CampaignZone, containerId: Int) {
+        val fragment = ZoneFragment.newInstance(zone, layoutCampaignId.orEmpty(), mCampaignResolution)
+        childFragmentManager.beginTransaction()
+            .replace(containerId, fragment)
+            .commitAllowingStateLoss()
     }
 
     /**

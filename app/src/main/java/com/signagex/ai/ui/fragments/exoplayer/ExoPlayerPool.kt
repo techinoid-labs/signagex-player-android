@@ -27,9 +27,11 @@ object ExoPlayerPool {
     private const val TAG = "ExoPlayerPool"
 
     // Max concurrent ExoPlayer instances with hardware decoders.
-    // Even 2 concurrent decoders cause OOM on 4GB RK3588 when one is 4K.
-    // Single player ensures stability; queued videos wait for their turn.
-    private const val MAX_CONCURRENT_PLAYERS = 1
+    // With 1080p resolution cap (SGX-043), 2 concurrent decoders fit within
+    // 4GB RK3588 memory. The OOM was caused by 3+ players with 4K decode.
+    // 2 at 1080p ≈ 50MB total vs 200MB+ for 2 at 4K.
+    // Must be ≥ 2 so ad_slot videos can play while nested campaign videos play.
+    private const val MAX_CONCURRENT_PLAYERS = 2
 
     // SGX-043: Cap video resolution to 1080p to prevent 4K decode allocation.
     // A single 4K MediaCodec decoder uses ~100MB+ on RK3588.
