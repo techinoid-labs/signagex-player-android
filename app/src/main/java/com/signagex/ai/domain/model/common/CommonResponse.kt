@@ -38,6 +38,7 @@ data class MediaItem(
     val mediaUrl: String,
     val zones: List<CampaignZone>? = null,
     val id: String,
+    val item_id: String? = null,
     val content_media_type: String? = null,
     val ad_slot: AdSlotPayload? = null,
 ) : Serializable

@@ -37,7 +37,13 @@ android {
         create("staging") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://stage.signagexai.com/v1/\"")
-            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://stage.signagexai.com/mqtt\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
+        }
+
+        create("local") {
+            dimension = "environment"
+            buildConfigField("String", "BASE_URL", "\"http://192.168.100.52:3001/v1/\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
         }
     }
 

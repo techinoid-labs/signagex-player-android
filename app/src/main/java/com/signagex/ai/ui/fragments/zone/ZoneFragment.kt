@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.lifecycleScope
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.FragmentFactory.MEDIA_TYPE_CAMPAIGN
 import com.signagex.ai.FragmentFactory.NESTED_CAMPAIGN
@@ -16,6 +17,8 @@ import com.signagex.ai.adslot.playback.AdSlotPlayDecision
 import com.signagex.ai.adslot.playback.AdSlotPlaybackCoordinator
 import com.signagex.ai.adslot.playback.ResolvedAdPlay
 import com.signagex.ai.adslot.pop.ProofOfPlayRepository
+import com.signagex.ai.data.pop.ContentPlayTracker
+import com.signagex.ai.data.pop.ContentProofOfPlayPublisher
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
 import com.signagex.ai.domain.model.common.MediaItem
@@ -24,7 +27,6 @@ import com.signagex.ai.playlist.MediaPlaylist
 import com.signagex.ai.playlist.ZoneManager.nestedFrameLayout
 import com.signagex.ai.ui.fragments.BaseFragment
 import dagger.hilt.android.AndroidEntryPoint
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,16 +37,24 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class ZoneFragment : Fragment(), IPlaylistController {
 
-    @Inject lateinit var adSlotCoordinator: AdSlotPlaybackCoordinator
-    @Inject lateinit var proofOfPlayRepository: ProofOfPlayRepository
+    @Inject
+    lateinit var adSlotCoordinator: AdSlotPlaybackCoordinator
+
+    @Inject
+    lateinit var proofOfPlayRepository: ProofOfPlayRepository
+
+    @Inject
+    lateinit var contentProofOfPlayPublisher: ContentProofOfPlayPublisher
 
     private lateinit var mainFrameLayout: FrameLayout
     private lateinit var mMediaPlaylist: MediaPlaylist
 
     private var durationJob: Job? = null
+    private var contentPopHeartbeatJob: Job? = null
     private lateinit var mParentCampaign: CampaignZone
     private var layoutCampaignId: String? = null
     private var pendingAdPlay: ResolvedAdPlay? = null
+    private var pendingContentTracker: ContentPlayTracker? = null
     private var mCampaignResolution: Resolution = Resolution(1280, 720)
 
     override fun onCreateView(
@@ -61,8 +71,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         layoutCampaignId = requireArguments().getString(ARG_CAMPAIGN_ID)
-        mCampaignResolution = requireArguments().getSerializable(ARG_CAMPAIGN_RESOLUTION) as? Resolution
-            ?: Resolution(1280, 720)
+        mCampaignResolution =
+            requireArguments().getSerializable(ARG_CAMPAIGN_RESOLUTION) as? Resolution
+                ?: Resolution(1280, 720)
         val campaignZone = requireArguments()[ARG_MESSAGE] as CampaignZone?
 
         campaignZone?.let { handeZone(it) }
@@ -71,13 +82,18 @@ class ZoneFragment : Fragment(), IPlaylistController {
     override fun onStop() {
         super.onStop()
         durationJob?.cancel()
+        contentPopHeartbeatJob?.cancel()
         removeAllFragments(childFragmentManager)
     }
 
     override fun onDestroyView() {
         durationJob?.cancel()
         durationJob = null
+        contentPopHeartbeatJob?.cancel()
+        contentPopHeartbeatJob = null
         pendingAdPlay = null
+        // Report whatever was in-flight rather than silently discarding it.
+        finalizeContentPlay()
         super.onDestroyView()
     }
 
@@ -96,6 +112,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
     }
 
     private fun playNextMedia(parentCampaign: CampaignZone) {
+        Log.d(TAG, "playNextMedia function ${parentCampaign.id}")
+
         val playlistSize = mMediaPlaylist.getMediaItemSize()
         if (playlistSize == 0) {
             Log.w(TAG, "empty playlist, nothing to play")
@@ -106,6 +124,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         while (skippedCount < playlistSize) {
             val mediaItem = mMediaPlaylist.getNextMedia()
             removeAllFragments(childFragmentManager)
+            // Finalize previous content play before starting new one
+            contentPopHeartbeatJob?.cancel()
+            finalizeContentPlay()
             pendingAdPlay = null
 
             if (mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN) {
@@ -126,9 +147,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     Log.d(TAG, "ad slot skipped (${mediaItem.id}), trying next item")
                     skippedCount++
                 }
+
                 is AdSlotPlayDecision.Allowed -> {
                     val play = decision.play
                     pendingAdPlay = play
+                    pendingContentTracker = null // ad-slot — no content PoP
                     loadFragment(play.resolvedMedia)
                     val duration = if (playlistSize == 1) {
                         Int.MAX_VALUE
@@ -138,14 +161,19 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     setDuration(duration, parentCampaign)
                     return
                 }
+
                 is AdSlotPlayDecision.NotAdSlot -> {
+                    // Start tracking this content play for proof-of-play
+                    pendingContentTracker = ContentPlayTracker(mediaItem)
                     loadFragment(mediaItem)
-                    val duration = if (playlistSize == 1) {
-                        Int.MAX_VALUE
+                    if (playlistSize == 1) {
+                        // Single-item playlist never re-enters this loop, so there's no
+                        // natural point to finalize the play. Flush it periodically instead.
+                        setDuration(Int.MAX_VALUE, parentCampaign)
+                        startContentPopHeartbeat()
                     } else {
-                        mediaItem.settings?.duration ?: 10
+                        setDuration(mediaItem.settings?.duration ?: 10, parentCampaign)
                     }
-                    setDuration(duration, parentCampaign)
                     return
                 }
             }
@@ -167,7 +195,28 @@ class ZoneFragment : Fragment(), IPlaylistController {
             withContext(Dispatchers.Main) {
                 pendingAdPlay?.let { proofOfPlayRepository.recordCompletedPlay(it) }
                 pendingAdPlay = null
+                finalizeContentPlay()
                 playNextMedia(parentCampaign = parentCampaign)
+            }
+        }
+    }
+
+    /**
+     * SGX: Single-item playlists never re-enter [playNextMedia], so [finalizeContentPlay]
+     * would otherwise never run for them. This periodically flushes the current segment as
+     * a completed play and starts a fresh tracker for the same item, without touching the
+     * displayed fragment.
+     */
+    private fun startContentPopHeartbeat() {
+        contentPopHeartbeatJob?.cancel()
+        contentPopHeartbeatJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            while (true) {
+                delay(CONTENT_POP_HEARTBEAT_MS)
+                withContext(Dispatchers.Main) {
+                    val mediaItem = pendingContentTracker?.mediaItem ?: return@withContext
+                    finalizeContentPlay()
+                    pendingContentTracker = ContentPlayTracker(mediaItem)
+                }
             }
         }
     }
@@ -203,16 +252,18 @@ class ZoneFragment : Fragment(), IPlaylistController {
         val nestedCampaignWidth = nestedZones.maxOf { it.x + it.width }
         val nestedCampaignHeight = nestedZones.maxOf { it.y + it.height }
 
-        Log.d(TAG, "handleNestedZones: ${nestedZones.size} zones, " +
-                "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
-                "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}")
+        Log.d(
+            TAG, "handleNestedZones: ${nestedZones.size} zones, " +
+                    "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
+                    "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}"
+        )
 
         // Sort: non-video first, video last
         val sortedZones = nestedZones.sortedBy { zone ->
             val hasVideo = zone.mediaItems.any { item ->
                 item.mediaType?.startsWith("video") == true ||
-                item.mediaType == "video" || item.mediaType == "video/mp4" ||
-                item.mediaType == "video/mov" || item.mediaType == "video/mkv"
+                        item.mediaType == "video" || item.mediaType == "video/mp4" ||
+                        item.mediaType == "video/mov" || item.mediaType == "video/mkv"
             }
             if (hasVideo) 1 else 0
         }
@@ -247,19 +298,25 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 // Check if this zone has video content
                 val isVideoZone = zone.mediaItems.any { item ->
                     item.mediaType?.startsWith("video") == true ||
-                    item.mediaType == "video" || item.mediaType == "video/mp4" ||
-                    item.mediaType == "video/mov" || item.mediaType == "video/mkv"
+                            item.mediaType == "video" || item.mediaType == "video/mp4" ||
+                            item.mediaType == "video/mov" || item.mediaType == "video/mkv"
                 }
 
                 // SGX-042: Memory gate for video zones — skip if memory too low
                 if (isVideoZone && isMemoryLow()) {
-                    Log.w(TAG, "SKIPPING video zone ${zone.id} — memory too low for MediaCodec allocation")
+                    Log.w(
+                        TAG,
+                        "SKIPPING video zone ${zone.id} — memory too low for MediaCodec allocation"
+                    )
                     continue
                 }
 
                 loadNestedZoneFragment(zone, layoutId)
                 val mediaType = zone.mediaItems.firstOrNull()?.mediaType ?: "empty"
-                Log.d(TAG, "Loaded nested zone ${zone.id} (${index + 1}/${zoneLayouts.size}) type=$mediaType")
+                Log.d(
+                    TAG,
+                    "Loaded nested zone ${zone.id} (${index + 1}/${zoneLayouts.size}) type=$mediaType"
+                )
             }
             Log.i(TAG, "All ${zoneLayouts.size} nested zones loaded")
         }
@@ -271,7 +328,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
      * [mainFrameLayout] — the activity's supportFragmentManager cannot see them.
      */
     private fun loadNestedZoneFragment(zone: CampaignZone, containerId: Int) {
-        val fragment = ZoneFragment.newInstance(zone, layoutCampaignId.orEmpty(), mCampaignResolution)
+        val fragment =
+            ZoneFragment.newInstance(zone, layoutCampaignId.orEmpty(), mCampaignResolution)
         childFragmentManager.beginTransaction()
             .replace(containerId, fragment)
             .commitAllowingStateLoss()
@@ -283,7 +341,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
      */
     private fun isMemoryLow(): Boolean {
         val ctx = context ?: return true
-        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val am =
+            ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val memInfo = android.app.ActivityManager.MemoryInfo()
         am.getMemoryInfo(memInfo)
         val availMB = memInfo.availMem / (1024 * 1024)
@@ -306,6 +365,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_MESSAGE = "message"
         private const val ARG_CAMPAIGN_ID = "campaign_id"
         private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
+        private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
         const val TAG = "ZoneFragment"
 
         fun newInstance(
@@ -328,6 +388,24 @@ class ZoneFragment : Fragment(), IPlaylistController {
         pendingAdPlay?.let { play ->
             proofOfPlayRepository.recordFailedPlay(play, errorMessage = "playback_interrupted")
             pendingAdPlay = null
+        }
+        // Report failed content play on playback error
+        contentPopHeartbeatJob?.cancel()
+        pendingContentTracker?.let { tracker ->
+            contentProofOfPlayPublisher.reportFailedPlay(tracker)
+            pendingContentTracker = null
+        }
+    }
+
+    /**
+     * Finalizes and reports the current content play (if any) as completed.
+     * Called before transitioning to the next content item.
+     */
+    private fun finalizeContentPlay() {
+        pendingContentTracker?.let { tracker ->
+            contentProofOfPlayPublisher.reportCompletedPlay(tracker)
+            Log.d(TAG, "record media proof-of-play ${tracker.mediaItem.item_id}")
+            pendingContentTracker = null
         }
     }
 }

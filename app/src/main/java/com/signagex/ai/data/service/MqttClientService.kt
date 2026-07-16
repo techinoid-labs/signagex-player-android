@@ -518,7 +518,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                     sendBroadCast()
                     it.player_code.let { code -> createMqttConnection(code) }
                     Log.i(TAG, "API response received ...! ${result.raw().message}")
-                    Log.d(TAG, "postPlayerConnection Api response ${result.body()}")
+                    Log.i(TAG, "postPlayerConnection Api response ${result.body()}")
                     return@launch  // Success — exit retry loop
                 }
 

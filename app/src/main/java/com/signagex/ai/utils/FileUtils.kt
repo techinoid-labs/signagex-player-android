@@ -4,15 +4,22 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment.DIRECTORY_DOWNLOADS
 import java.io.File
+import java.security.MessageDigest
 
 object FileUtils {
     private const val TAG = "FileUtils"
+
+    /**
+     * Maximum filename length allowed. Android filesystems (ext4/f2fs) support 255 bytes,
+     * but we use 150 as a safe margin to account for directory path length and multi-byte chars.
+     */
+    private const val MAX_FILENAME_LENGTH = 150
 
     fun getFileNameFromUrl(url: String): String {
         val uri = Uri.parse(url)
         val pathSegments = uri.pathSegments
         
-        return when {
+        val rawName = when {
             url.contains("/web-app-instance-offline/") -> {
                 val instanceIndex = pathSegments.indexOf("web-app-instance-offline")
                 if (instanceIndex >= 0 && instanceIndex + 1 < pathSegments.size) {
@@ -37,6 +44,34 @@ object FileUtils {
                 uri.lastPathSegment ?: "downloaded_file_${System.currentTimeMillis()}"
             }
         }
+
+        return sanitizeFileName(url, rawName)
+    }
+
+    /**
+     * Ensures the filename is safe for Android's filesystem.
+     * If the raw filename exceeds [MAX_FILENAME_LENGTH], it is replaced with a
+     * deterministic SHA-256 hash of the full URL (first 32 hex chars) plus the
+     * original file extension. This guarantees:
+     * - Same URL always produces the same filename (deterministic)
+     * - No filesystem length errors
+     * - File extension is preserved for MIME type detection and media playback
+     */
+    private fun sanitizeFileName(url: String, rawName: String): String {
+        if (rawName.length <= MAX_FILENAME_LENGTH) return rawName
+
+        val extension = if (rawName.contains('.')) {
+            rawName.substringAfterLast('.')
+        } else {
+            ""
+        }
+
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+
+        return if (extension.isNotEmpty()) "$hash.$extension" else hash
     }
 
     fun hasDownloadable(context: Context, path: String): Boolean {

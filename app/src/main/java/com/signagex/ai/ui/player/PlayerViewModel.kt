@@ -289,7 +289,7 @@ class PlayerViewModel @Inject constructor(
         // Delete old files and re-download silently — no DownloadScreen
         for (media in mediaList) {
             val filePath =
-                File(FileUtils.getFilePath(FileUtils.getFileNameFromUrl(media), application))
+                File(FileUtils.getFilePath(media, application))
             if (filePath.exists()) {
                 filePath.delete()
                 Log.d(TAG, "Deleted cached webapp for refresh: ${filePath.name}")
