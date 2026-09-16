@@ -22,13 +22,13 @@ class NoContentFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val message = arguments?.getString(ARG_MESSAGE)
-        Log.d(TAG, "connection fragment : $message")
+        Log.d(TAG, "no-content fragment : $message")
 
     }
 
     companion object {
         private const val ARG_MESSAGE = "message"
-        private const val TAG = "ConnectingFragment"
+        private const val TAG = "NoContentFragment"
 
         fun newInstance(message: String): NoContentFragment {
             val fragment = NoContentFragment()

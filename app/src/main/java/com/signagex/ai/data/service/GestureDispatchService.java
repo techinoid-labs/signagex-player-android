@@ -23,42 +23,66 @@ public class GestureDispatchService extends AccessibilityService {
         return instance;
     }
 
+    // Package-installer dialog messages we auto-confirm.
+    private static final String[] INSTALL_CONSENT_TEXTS = {
+            "Do you want to install this application?",
+            "Do you want to install an update to this existing application? Your existing data will not be lost.",
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || event.getPackageName() == null) return;
+        if (event == null) return;
 
-        if (getRootInActiveWindow() == null) return;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
 
-        AccessibilityNodeInfo node = getRootInActiveWindow();
+        // SGX: Auto-confirm the MediaProjection screen-capture consent.
+        // Detect it by STRUCTURE, not message wording — the wording is version/locale
+        // specific (Android 7+ says "Start recording or casting with SignageX AI?",
+        // Android 5.1 says "SignageX AI will start capturing everything..."), so the old
+        // text match never fired on 5.1 and the consent stayed on screen as a black
+        // overlay covering the player. The systemui activity class and its "remember"
+        // checkbox id are stable across versions and languages.
+        boolean isProjectionConsent =
+                hasNode(root, "com.android.systemui:id/remember")
+                        || String.valueOf(event.getClassName()).contains("MediaProjectionPermissionActivity");
 
-        if (node == null) return;
-
-        // todo auto projection permissions
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo childNode = node.getChild(i);
-
-            if (childNode != null && childNode.getText() != null) {
-                Log.d(TAG, childNode.getText().toString() + " : " + childNode.getPackageName());
-
-                if (childNode.getText().toString().equals("Start recording or casting with SignageX AI?") || childNode.getText().toString().equals("Exposing sensitive info during casting/recording")) {
-                    List<AccessibilityNodeInfo> start = node.findAccessibilityNodeInfosByViewId("android:id/button1");
-                    if (!start.isEmpty()) {
-                        Log.d(TAG, "clicked successfully ....!");
-                        start.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                        break;
-                    }
-                }
-
-                if (childNode.getText().toString().equals("Do you want to install this application?") || childNode.getText().toString().equals("Do you want to install an update to this existing application? Your existing data will not be lost.")) {
-                    List<AccessibilityNodeInfo> start = node.findAccessibilityNodeInfosByViewId("android:id/button1");
-                    if (!start.isEmpty()) {
-                        start.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                        break;
-                    }
-                }
+        if (isProjectionConsent) {
+            // Tick "Don't show again" so the consent stops reappearing every session.
+            List<AccessibilityNodeInfo> remember =
+                    root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/remember");
+            if (remember != null && !remember.isEmpty() && remember.get(0) != null && !remember.get(0).isChecked()) {
+                remember.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
             }
+            clickById(root, "android:id/button1"); // "Start now"
+            return;
         }
 
+        // Package installer consent (search the whole subtree, not just direct children).
+        if (containsAnyText(root, INSTALL_CONSENT_TEXTS)) {
+            clickById(root, "android:id/button1");
+        }
+    }
+
+    private boolean hasNode(AccessibilityNodeInfo root, String viewId) {
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(viewId);
+        return nodes != null && !nodes.isEmpty();
+    }
+
+    private void clickById(AccessibilityNodeInfo root, String viewId) {
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(viewId);
+        if (nodes != null && !nodes.isEmpty() && nodes.get(0) != null) {
+            Log.d(TAG, "Auto-confirming dialog via " + viewId);
+            nodes.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+    }
+
+    private boolean containsAnyText(AccessibilityNodeInfo root, String[] texts) {
+        for (String text : texts) {
+            List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByText(text);
+            if (matches != null && !matches.isEmpty()) return true;
+        }
+        return false;
     }
 
     @Override

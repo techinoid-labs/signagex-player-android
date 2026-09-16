@@ -14,6 +14,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.signagex.ai.R
 import com.signagex.ai.data.AnimUtils.applyTransition
@@ -43,7 +44,9 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         val view = inflater.inflate(R.layout.vlc_player_fragment, container, false)
         mPlayerView = view.findViewById(R.id.surface)
 
-//        mPlayerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+        // SGX-053: set here, not from applyDefaultSettings() — that method is never called
+        // from anywhere, which is also why the CMS `ratio` setting has never reached video.
+        applyVideoFit(media?.settings?.ratio)
 
         val renderersFactory = DefaultRenderersFactory(requireContext())
             .setEnableDecoderFallback(true)
@@ -118,14 +121,69 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
     override fun onPlayerError(error: PlaybackException) {
         val shouldSkipImmediately = handleExoError(error, logManager)
+        discardUnusableLocalFile(error)
 
         if (shouldSkipImmediately) {
-            Log.w(TAG, "Video exceeds device capabilities, skipping immediately")
+            // SGX-052: this used to claim "exceeds device capabilities" for every skip,
+            // including source and parse errors — which sent debugging down the wrong path
+            // entirely on the truncated-download bug. Report what actually happened.
+            Log.w(TAG, "Skipping immediately: ${error.errorCodeName} (${error.message})")
             playNextMedia()
         } else {
             Handler(Looper.getMainLooper()).postDelayed({
                 playNextMedia()
             }, 3000)
+        }
+    }
+
+    /**
+     * SGX-052: Deletes a local media file that cannot be parsed, so the next campaign sync
+     * fetches it again.
+     *
+     * This is the recovery half of the truncated-download fix. The .part scheme in
+     * DownloadManagerHelper stops new partial files from ever reaching a player, but players
+     * already in the field hold truncated files at their final path — and every filesystem
+     * check treats a non-empty file as complete, so nothing would re-fetch them. Without this
+     * the affected zone stays black until someone clears app data by hand.
+     *
+     * Deliberately limited to container/parse and missing-file errors. A codec-capability
+     * error means the file is fine and the hardware is not; deleting it would cause an endless
+     * re-download of a video this device can never play.
+     */
+    private fun discardUnusableLocalFile(error: PlaybackException) {
+        val isFileUnusable = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            -> true
+
+            else -> false
+        }
+        if (!isFileUnusable) return
+
+        val url = media?.mediaUrl ?: return
+
+        // One attempt per process: if the re-downloaded copy is malformed on the server too,
+        // this must not turn into a delete/download loop.
+        if (!discardedUrls.add(url)) {
+            Log.w(TAG, "Already discarded once this session, leaving it alone: $url")
+            return
+        }
+
+        try {
+            val file = java.io.File(getFilePath(url, requireContext()))
+            if (file.exists()) {
+                val size = file.length()
+                if (file.delete()) {
+                    Log.w(
+                        TAG,
+                        "Deleted unusable media file (${error.errorCodeName}, $size bytes): " +
+                            "${file.name} — it will be re-downloaded on the next sync",
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not delete unusable media file", e)
         }
     }
 
@@ -147,7 +205,36 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         Log.d(TAG, "transition ${settings.transition}")
 
         setVolumeForExoPlayer(settings.volume.toInt())
+        applyVideoFit(media?.settings?.ratio)
         setMediaRatio(mPlayerView, media?.settings?.ratio)
+    }
+
+    /**
+     * SGX-056: how the video fills its zone.
+     *
+     * The default is RESIZE_MODE_FILL — stretch to the zone box — for the same reason as
+     * ImageFragment.scaleTypeFor: the CMS preview renders video as
+     * `<video className="w-full h-full object-fill">` (signageX-frontend,
+     * RegionPreviewPlayer.tsx), so FILL is the picture the designer approved. FIT (the
+     * PlayerView default) letterboxes, and RESIZE_MODE_ZOOM (SGX-053) crops the frame.
+     *
+     * Mirrors ImageFragment.scaleTypeFor: an explicit CMS ratio still wins.
+     */
+    @UnstableApi
+    private fun applyVideoFit(ratio: String?) {
+        mPlayerView.resizeMode = when (ratio) {
+            "keep_aspect_ratio_without_resizing", "fit_to_screen" ->
+                AspectRatioFrameLayout.RESIZE_MODE_FIT
+
+            "fit_region_height" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
+            "fit_region_width" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
+
+            "fill_region", "crop_to_fill_region", "zoom_to_fill" ->
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+
+            // "stretch_to_fill_region", "stretch_to_fit", and everything unset
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
     }
 
 
@@ -173,5 +260,14 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         // SGX-043: Cap video resolution to prevent 4K decode OOM
         private const val MAX_VIDEO_WIDTH = 1920
         private const val MAX_VIDEO_HEIGHT = 1080
+
+        /**
+         * SGX-052: URLs whose local file this process has already thrown away, so a file that
+         * is malformed at the source cannot drive a delete/re-download loop. Static because a
+         * fragment instance is recreated for every media item.
+         */
+        private val discardedUrls = java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        )
     }
 }

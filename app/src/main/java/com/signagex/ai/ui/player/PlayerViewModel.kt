@@ -25,6 +25,7 @@ import com.signagex.ai.data.restriction.CampaignScheduler
 import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.data.service.MqttClientService
 import com.signagex.ai.domain.PlayerModel
+import com.signagex.ai.domain.StopReason
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.interactivity.InteractivityData
 import com.signagex.ai.networks.NetworkReceiver
@@ -63,6 +64,13 @@ class PlayerViewModel @Inject constructor(
     sealed class UIManager {
         data object ConnectingScreen : UIManager()
         data class ShowParingScreen(val message: String) : UIManager()
+
+        /**
+         * The backend answered `action_stop_player`. [reason] is the raw wire value — the
+         * fragment resolves it, so a value added after this build still renders as a generic
+         * stop instead of throwing on the way to the screen.
+         */
+        data class StoppedScreen(val reason: String?, val playerCode: String?) : UIManager()
         data object NoContentScreen : UIManager()
         data class DownloadingScreen(val mediaList: List<String>) : UIManager()
         data class ApplyRotation(val rotation: String) : UIManager()
@@ -203,6 +211,27 @@ class PlayerViewModel @Inject constructor(
 
         val data: PlayerModel = Gson().fromJson(details, PlayerModel::class.java)
 
+        // Handled before the settings block on purpose: a stop response carries `settings: {}`,
+        // which Gson turns into a Setting whose every field is 0/false. Applying that would
+        // mute the screen and drop its brightness as though the CMS had asked for it — an
+        // empty settings object means "not sent", not "set everything to zero".
+        //
+        // A stop is NOT an unpair. The playlist, the cached media, the content timestamps and
+        // the pairing state all stay exactly as they are: the backend deleted nothing, and a
+        // restore has to resume instantly rather than pay for a full re-sync. All that changes
+        // is what is on the glass.
+        if (!data.paired && data.action.equals(StopReason.ACTION_STOP_PLAYER, ignoreCase = true)) {
+            Log.i(TAG, "player stopped by CMS (reason=${data.reason}) — cache left intact")
+            logManager.addLog(
+                "player_logs",
+                "Player stopped by CMS (reason=${data.reason ?: "unspecified"})",
+                LogLevel.WARNING,
+                "",
+            )
+            _uiManager.value = UIManager.StoppedScreen(data.reason, data.player_code)
+            return
+        }
+
         if (data.settings != null) {
            if (!Utils.isFireTVDevice(application)) {
                Log.i(TAG, "device is not firStick apply settings ....")
@@ -216,6 +245,10 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
+        // Branch on `paired`, never on `action` alone: `action_setup_player` comes back both
+        // for an unknown device that must show a pairing code AND for a healthy provisioned
+        // screen that should just carry on playing — so reading the action first would send a
+        // perfectly good screen back to a pairing prompt it does not need.
         if (!data.paired) {
             _uiManager.value = UIManager.ShowParingScreen(data.player_code)
             return
@@ -225,7 +258,13 @@ class PlayerViewModel @Inject constructor(
         Log.d(TAG, "playlist_details $playlistResponse")
 
         playlistResponse?.let {
-            mPlaylist.parse(playlistResponse)
+            // SGX-052: a cached blob CampaignCycler cannot consume is dead weight — clear it so
+            // it does not survive restarts and keep getting re-parsed. Campaigns already parsed
+            // this session stay in memory, so a live player is not interrupted by the cleanup.
+            if (!mPlaylist.parse(playlistResponse) && playlistResponse.isNotEmpty()) {
+                Log.w(TAG, "discarding unusable cached playlist (${playlistResponse.length} chars)")
+                mPref.putString(PREF_DEVICE_PLAYLIST, "")
+            }
             val campaigns = mPlaylist.getCampaignList()
 
             Log.d(TAG, "total_campaigns: ${campaigns.size}")

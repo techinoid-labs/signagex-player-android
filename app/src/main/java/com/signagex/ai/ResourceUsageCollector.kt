@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
@@ -72,21 +73,40 @@ class ResourceUsageCollector(private val context: Context) {
             }
         }
 
+        // NOTE: registerDefaultNetworkCallback() only exists on API 24+ (Android 7.0).
+        // On API 22 (Android 5.1) it throws NoSuchMethodError, which is an Error (not an
+        // Exception) — so a `catch (Exception)` will NOT stop the crash. Guard by SDK
+        // level, fall back to registerNetworkCallback() (API 21+), and catch Throwable.
         try {
-            connectivityManager?.registerDefaultNetworkCallback(networkCallback!!)
-        } catch (e: Exception) {
-            Log.e("ResourceUsageCollector", "Failed to register network callback: ${e.message}", e)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager?.registerDefaultNetworkCallback(networkCallback!!)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                connectivityManager?.registerNetworkCallback(request, networkCallback!!)
+            }
+            isConnected = checkNetworkState()
+        } catch (t: Throwable) {
+            Log.e("ResourceUsageCollector", "Failed to register network callback: ${t.message}", t)
             // Fallback: check network state without callback
             isConnected = checkNetworkState()
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun checkNetworkState(): Boolean {
         return try {
-            val network = connectivityManager?.activeNetwork
-            val capabilities = connectivityManager?.getNetworkCapabilities(network)
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                // getActiveNetwork() / getNetworkCapabilities() require API 23+.
+                val network = connectivityManager?.activeNetwork
+                val capabilities = connectivityManager?.getNetworkCapabilities(network)
+                capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            } else {
+                // API 21-22: use the legacy (deprecated) API which is available there.
+                connectivityManager?.activeNetworkInfo?.isConnected == true
+            }
+        } catch (t: Throwable) {
             false
         }
     }

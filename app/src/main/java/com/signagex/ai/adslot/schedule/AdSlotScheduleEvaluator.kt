@@ -75,14 +75,16 @@ class AdSlotScheduleEvaluator @Inject constructor(
             return false
         }
 
-        val adDuration = schedule?.ad_duration_seconds
-            ?: slot.items?.minByOrNull { it.sort_order }?.duration_seconds
-            ?: 0
-        if (adDuration <= 0) {
-            Log.w(TAG, "invalid ad duration for ${slot.slot_timeline_id}")
-            return false
-        }
-
+        // SGX-054: no duration gate here.
+        //
+        // This used to reject the slot when neither schedule.ad_duration_seconds nor the first
+        // item carried a duration. Duration is not a scheduling question, and treating a
+        // missing one as "do not play" made an unconfigured slot indistinguishable from an
+        // out-of-flight one — the zone just went black, and the only clue was
+        // "invalid ad duration" buried in logcat. AdSlotPlaybackCoordinator already resolves
+        // duration with a full fallback chain ending at 10s, so nothing is lost by letting it
+        // decide. What genuinely stops playback is having no playable item, and the
+        // coordinator reports that on its own as NO_PLAYABLE_ITEM.
         Log.d(TAG, "ad slot ${slot.slot_timeline_id} allowed to play (time-based)")
         return true
     }

@@ -4,6 +4,7 @@ import com.signagex.ai.BuildConfig
 
 import android.content.Context
 import android.util.Log
+import com.signagex.ai.utils.TlsCompat
 import com.somsakelect.android.mqtt.MqttAndroidClient
 import org.eclipse.paho.client.mqttv3.IMqttActionListener
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
@@ -66,6 +67,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 keepAliveInterval = 30         // Send PINGREQ every 30s (prevents server idle-timeout)
                 connectionTimeout = 30         // 30s timeout for initial connection
                 maxReconnectDelay = 16000      // Cap exponential backoff at 16s (default 128s is too slow)
+
+                // Trust system CAs + bundled ISRG roots so the wss:// TLS handshake works
+                // on old Android (5.x/6.x). No-op for cleartext brokers. See TlsCompat.
+                if (BROKER_URL.startsWith("wss://") || BROKER_URL.startsWith("ssl://")) {
+                    socketFactory = TlsCompat.socketFactory
+                }
 
                 // Define LWT message for when the device goes offline unexpectedly
                 val jsonObject = JSONObject()

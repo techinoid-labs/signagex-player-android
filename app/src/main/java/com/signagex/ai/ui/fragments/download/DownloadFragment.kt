@@ -18,6 +18,7 @@ import androidx.fragment.app.Fragment
 import com.signagex.ai.R
 import com.signagex.ai.data.downloader.DownloadManagerHelper
 import com.signagex.ai.data.downloader.DownloadManagerHelper.DownloadStatus
+import com.signagex.ai.data.state.PlayerStateStore
 import java.util.concurrent.Executors
 
 /**
@@ -41,6 +42,9 @@ class DownloadFragment : Fragment() {
     private var isMonitoring = false
     private var downloadCompleteReceiver: BroadcastReceiver? = null
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
+
+    // SGX-050: guards against double-stamping the content sync timestamp
+    private var syncRecorded = false
 
     // SGX-037: Global timeout to prevent infinite stuck state
     private var globalTimeoutRunnable: Runnable? = null
@@ -211,7 +215,38 @@ class DownloadFragment : Fragment() {
         isMonitoring = false
         cancelGlobalTimeout()
         stopProgressMonitoring()
+        recordContentSync()
         listener?.onDownloadsComplete()
+    }
+
+    /**
+     * SGX-050: stamps "Content sync at" for the CMS.
+     *
+     * This is the one point every finish path converges on — the ACTION_DOWNLOAD_COMPLETE
+     * broadcast, the progress poller, the unrecoverable-failure bail-out and the global
+     * timeout all end up here, and all four are genuine ends of a sync pass. The counts go
+     * with the timestamp so a partial sync is not presented as a clean one.
+     */
+    private fun recordContentSync() {
+        // completeDownloads() is reachable from four independent triggers, so this can be
+        // entered more than once for a single pass.
+        if (syncRecorded) return
+        syncRecorded = true
+
+        // applicationContext, not the fragment's: the write outlives this fragment, which
+        // is being torn down as playback starts.
+        val appContext = context?.applicationContext ?: run {
+            Log.w(TAG, "Fragment detached — cannot record content sync timestamp")
+            return
+        }
+
+        try {
+            val (completed, total) = DownloadManagerHelper.getTotalProgress(appContext, allUrls)
+            PlayerStateStore(appContext).onContentSynced(completed, total)
+        } catch (e: Exception) {
+            // Never let reporting break the transition to playback.
+            Log.e(TAG, "Failed to record content sync timestamp", e)
+        }
     }
 
     private fun stopProgressMonitoring() {

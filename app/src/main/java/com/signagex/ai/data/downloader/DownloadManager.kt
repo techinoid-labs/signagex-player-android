@@ -27,6 +27,28 @@ object DownloadManagerHelper {
     private const val MAX_RETRIES = 3
     private const val STALL_TIMEOUT_MS = 2 * 60 * 1000L  // 2 minutes
 
+    /**
+     * SGX-052: Downloads land here first and are renamed to the real filename only once
+     * complete, so a file at the final path always means a whole file.
+     *
+     * This is what the filesystem-first checks below were missing. Android's DownloadManager
+     * PRE-ALLOCATES the destination file at its full length and fills it in as bytes arrive —
+     * measured on the RK3399: `length()` already read 79,945,799 while the download reported
+     * 55%. So `exists() && length() > 0`, the rule the progress calculation used to declare a
+     * file complete, was true from the first instant of every download. File size can never
+     * indicate completeness here; only the download's own status can. A 4K mp4 still being
+     * fetched therefore reported 100%, DownloadFragment moved on, and ExoPlayer opened a
+     * half-written file:
+     *
+     *   ParserException: Invalid NAL length {contentIsMalformed=true, dataType=1}
+     *       at FragmentedMp4Extractor.readSample
+     *
+     * Measured on the RK3399 player: playback failed at 16:42:05 while the file was still
+     * growing; it finished at 16:45:06 at its full 79,945,799 bytes. Worse, nothing recovered
+     * afterwards — the partial file kept looking complete, so it was never re-fetched.
+     */
+    private const val PART_SUFFIX = ".part"
+
     // url → downloadId mapping for active downloads
     private val pendingDownloads = ConcurrentHashMap<String, Long>()
     // downloadId → url reverse mapping
@@ -100,6 +122,7 @@ object DownloadManagerHelper {
             val filePath = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
 
             when {
+                // SGX-052: reliable now that partials live at "$fileName.part" — see PART_SUFFIX.
                 filePath.exists() && filePath.length() > 0 -> {
                     Log.d(TAG, "File already exists, skipping: $fileName (${filePath.length()} bytes)")
                     false
@@ -131,6 +154,67 @@ object DownloadManagerHelper {
         onProgress?.invoke(completed, total)
     }
 
+    /** The real, playable path. Its existence means the file is complete (SGX-052). */
+    private fun finalFile(context: Context, url: String): File =
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), getFileNameFromUrl(url))
+
+    /** Where an in-flight download is written. Never handed to a player. */
+    private fun partFile(context: Context, url: String): File =
+        File(
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            getFileNameFromUrl(url) + PART_SUFFIX,
+        )
+
+    /**
+     * Promotes a finished download to its real filename.
+     *
+     * STATUS_SUCCESSFUL from the system DownloadManager is what actually establishes
+     * completeness — the size comparison below is only a cheap sanity check and cannot detect
+     * truncation on its own, since the destination file is pre-allocated at full length (see
+     * [PART_SUFFIX]). It still earns its place for the case where the server closes the
+     * connection having sent a shorter body than it advertised.
+     *
+     * @return true when the complete file is now at its final path.
+     */
+    private fun promoteCompletedDownload(context: Context, url: String, expectedBytes: Long): Boolean {
+        val part = partFile(context, url)
+        val target = finalFile(context, url)
+        val fileName = target.name
+
+        if (!part.exists()) {
+            // Already promoted by an earlier poll — both DownloadFragment's broadcast receiver
+            // and its progress poller reach this path.
+            return target.exists() && target.length() > 0
+        }
+
+        if (expectedBytes > 0 && part.length() != expectedBytes) {
+            Log.e(
+                TAG,
+                "Refusing to promote truncated download: $fileName has ${part.length()} of " +
+                    "$expectedBytes bytes — deleting and retrying",
+            )
+            part.delete()
+            return false
+        }
+
+        if (part.length() == 0L) {
+            Log.e(TAG, "Refusing to promote empty download: $fileName")
+            part.delete()
+            return false
+        }
+
+        // Replace any older copy; renameTo will not overwrite on some filesystems.
+        if (target.exists()) target.delete()
+
+        if (!part.renameTo(target)) {
+            Log.e(TAG, "Failed to rename ${part.name} to $fileName")
+            return false
+        }
+
+        Log.i(TAG, "Download complete: $fileName (${target.length()} bytes)")
+        return true
+    }
+
     /**
      * Enqueue a single download, cleaning up any partial files first.
      */
@@ -138,11 +222,12 @@ object DownloadManagerHelper {
         return try {
             val fileName = getFileNameFromUrl(url)
 
-            // SGX-037: Clean up partial/corrupted files before re-enqueue
-            val filePath = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
-            if (filePath.exists() && filePath.length() == 0L) {
-                filePath.delete()
-                Log.d(TAG, "Deleted empty partial file: $fileName")
+            // SGX-052: no Range header is sent, so a leftover .part cannot be resumed —
+            // DownloadManager would append to it and produce a corrupt file. Start clean.
+            val part = partFile(context, url)
+            if (part.exists()) {
+                part.delete()
+                Log.d(TAG, "Discarded stale partial file: ${part.name}")
             }
 
             val request = DownloadManager.Request(Uri.parse(url))
@@ -152,7 +237,7 @@ object DownloadManagerHelper {
                 .setDestinationInExternalFilesDir(
                     context,
                     Environment.DIRECTORY_DOWNLOADS,
-                    fileName
+                    part.name
                 )
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(true)
@@ -175,6 +260,62 @@ object DownloadManagerHelper {
     }
 
     /**
+     * SGX-055: Shared stall check for both RUNNING and PAUSED downloads.
+     *
+     * Extracted so a parked download gets the same treatment as a dead running one — that
+     * asymmetry is what let a fully stalled sync go unnoticed. Cancels and queues a retry when
+     * no new bytes have arrived for [STALL_TIMEOUT_MS].
+     *
+     * @return true when the download was cancelled and should be reported as failed.
+     */
+    private fun isStalled(
+        context: Context,
+        downloadManager: DownloadManager,
+        url: String,
+        downloadId: Long,
+        bytesDownloaded: Long,
+    ): Boolean {
+        val lastBytes = lastBytesMap.getOrDefault(downloadId, 0L)
+        if (bytesDownloaded > lastBytes) {
+            // Progress is being made — update tracking
+            lastBytesMap[downloadId] = bytesDownloaded
+            lastProgressTime[downloadId] = System.currentTimeMillis()
+            return false
+        }
+
+        val lastTime = lastProgressTime.getOrDefault(downloadId, System.currentTimeMillis())
+        val stallDuration = System.currentTimeMillis() - lastTime
+        if (stallDuration <= STALL_TIMEOUT_MS) return false
+
+        Log.w(
+            TAG,
+            "Download stalled for ${stallDuration / 1000}s: ${getFileNameFromUrl(url)} " +
+                "— cancelling and retrying",
+        )
+        downloadManager.remove(downloadId)
+        // SGX-052: whatever was written so far is unusable and cannot be resumed, so it must
+        // not survive into the next attempt.
+        partFile(context, url).delete()
+        cleanupDownloadTracking(url, downloadId)
+
+        val retries = retryCounts.getOrDefault(url, 0)
+        if (retries < MAX_RETRIES) {
+            retryCounts[url] = retries + 1
+            pendingRetryUrls[url] = true
+        }
+        return true
+    }
+
+    /** Human-readable [DownloadManager] pause reason, for logs. */
+    private fun pauseReasonName(reason: Int): String = when (reason) {
+        DownloadManager.PAUSED_WAITING_TO_RETRY -> "waiting_to_retry"
+        DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waiting_for_network"
+        DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "queued_for_wifi"
+        DownloadManager.PAUSED_UNKNOWN -> "unknown"
+        else -> "reason_$reason"
+    }
+
+    /**
      * Check download status for a single URL.
      * Also performs stall detection and auto-retry for failed downloads.
      */
@@ -193,12 +334,28 @@ object DownloadManagerHelper {
 
                 when (status) {
                     DownloadManager.STATUS_SUCCESSFUL -> {
+                        // SGX-052: the file only becomes visible at its playable path here,
+                        // after its size has been checked against the server's.
+                        val promoted = promoteCompletedDownload(context, url, totalBytes)
                         cleanupDownloadTracking(url, downloadId)
-                        DownloadStatus.COMPLETED
+
+                        if (promoted) {
+                            DownloadStatus.COMPLETED
+                        } else {
+                            // Treated as a failure so the existing retry path re-fetches it
+                            // instead of leaving a hole in the campaign.
+                            val retries = retryCounts.getOrDefault(url, 0)
+                            if (retries < MAX_RETRIES) {
+                                retryCounts[url] = retries + 1
+                                pendingRetryUrls[url] = true
+                            }
+                            DownloadStatus.FAILED
+                        }
                     }
                     DownloadManager.STATUS_FAILED -> {
                         val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                         Log.e(TAG, "Download failed for $url, reason: $reason")
+                        partFile(context, url).delete()
                         cleanupDownloadTracking(url, downloadId)
 
                         // SGX-037: Auto-retry failed downloads
@@ -222,31 +379,34 @@ object DownloadManagerHelper {
                         }
 
                         // SGX-037: Stall detection
-                        val lastBytes = lastBytesMap.getOrDefault(downloadId, 0L)
-                        if (bytesDownloaded > lastBytes) {
-                            // Progress is being made — update tracking
-                            lastBytesMap[downloadId] = bytesDownloaded
-                            lastProgressTime[downloadId] = System.currentTimeMillis()
-                        } else {
-                            // No progress — check if stalled
-                            val lastTime = lastProgressTime.getOrDefault(downloadId, System.currentTimeMillis())
-                            val stallDuration = System.currentTimeMillis() - lastTime
-                            if (stallDuration > STALL_TIMEOUT_MS) {
-                                Log.w(TAG, "Download stalled for ${stallDuration / 1000}s: ${getFileNameFromUrl(url)} — cancelling and retrying")
-                                downloadManager.remove(downloadId)
-                                cleanupDownloadTracking(url, downloadId)
-
-                                val retries = retryCounts.getOrDefault(url, 0)
-                                if (retries < MAX_RETRIES) {
-                                    retryCounts[url] = retries + 1
-                                    pendingRetryUrls[url] = true
-                                }
-                                return DownloadStatus.FAILED
-                            }
+                        if (isStalled(context, downloadManager, url, downloadId, bytesDownloaded)) {
+                            return DownloadStatus.FAILED
                         }
 
                         DownloadStatus.DOWNLOADING(progress)
                     }
+
+                    // SGX-055: the system has parked this download — waiting to retry after an
+                    // HTTP error, waiting for a network, or queued for Wi-Fi. Previously this
+                    // fell to `else -> UNKNOWN` and no caller did anything with it, so a whole
+                    // campaign could park and the download screen would sit at 0/N until the
+                    // global timeout fired. Reusing the same stall detection means a download
+                    // that stays parked is cancelled and retried like any other dead transfer.
+                    DownloadManager.STATUS_PAUSED -> {
+                        val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                        Log.w(
+                            TAG,
+                            "Download paused (${pauseReasonName(reason)}): ${getFileNameFromUrl(url)} " +
+                                "— $bytesDownloaded/$totalBytes bytes",
+                        )
+
+                        if (isStalled(context, downloadManager, url, downloadId, bytesDownloaded)) {
+                            return DownloadStatus.FAILED
+                        }
+
+                        DownloadStatus.PAUSED(reason)
+                    }
+
                     DownloadManager.STATUS_PENDING -> DownloadStatus.PENDING
                     else -> DownloadStatus.UNKNOWN
                 }
@@ -278,9 +438,12 @@ object DownloadManagerHelper {
             val fileName = getFileNameFromUrl(url)
             val filePath = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
 
-            // RULE 1: If file exists on disk with content, it's COMPLETE — period.
-            // This is the filesystem-first approach that fixes the stuck bug.
-            // Previous code required an in-memory flag that was lost on app restart.
+            // RULE 1: a file at the final path is COMPLETE.
+            //
+            // SGX-037 introduced this filesystem-first rule to fix a stuck-download bug —
+            // correctly, because an in-memory flag is lost on app restart. SGX-052 made the
+            // rule actually true: in-flight downloads now write to a .part sidecar, so the
+            // final path can no longer be a half-written file the way it used to be.
             if (filePath.exists() && filePath.length() > 0) {
                 completed++
                 // Clean up tracking if this URL was being tracked
@@ -312,6 +475,10 @@ object DownloadManagerHelper {
                     }
                     is DownloadStatus.PENDING -> {
                         Log.d(TAG, "Download pending for $fileName")
+                    }
+                    // SGX-055: surface it instead of letting it disappear into the else branch.
+                    is DownloadStatus.PAUSED -> {
+                        Log.w(TAG, "Download paused for $fileName (${pauseReasonName(status.reason)})")
                     }
                     is DownloadStatus.NOT_FOUND -> {
                         Log.w(TAG, "Download not found in system for $fileName")
@@ -393,6 +560,9 @@ object DownloadManagerHelper {
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         downloadManager.remove(downloadId)
 
+        // SGX-052: a cancelled download leaves an unresumable partial behind.
+        partFile(context, url).delete()
+
         cleanupDownloadTracking(url, downloadId)
         pendingRetryUrls.remove(url)
         retryCounts.remove(url)
@@ -403,8 +573,10 @@ object DownloadManagerHelper {
     fun cancelAllDownloads(context: Context) {
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
-        activeDownloadIds.keys.forEach { downloadId ->
+        activeDownloadIds.forEach { (downloadId, url) ->
             downloadManager.remove(downloadId)
+            // SGX-052: same reasoning as cancelDownload — no orphaned partials.
+            partFile(context, url).delete()
         }
 
         pendingDownloads.clear()
@@ -445,6 +617,19 @@ object DownloadManagerHelper {
         data class DOWNLOADING(val progress: Int) : DownloadStatus()
         object COMPLETED : DownloadStatus()
         object FAILED : DownloadStatus()
+
+        /**
+         * SGX-055: the system DownloadManager has parked the download — waiting to retry,
+         * waiting for network, or queued for Wi-Fi.
+         *
+         * This state used to fall through to [UNKNOWN], which nothing acted on: no progress,
+         * no retry, and no stall detection (that lived only in the RUNNING branch). A player
+         * whose downloads all parked therefore sat on the download screen showing 0/N until
+         * the 5-minute global timeout rescued it, with only "Download status for X: UNKNOWN"
+         * in logcat to explain a completely stalled sync.
+         */
+        data class PAUSED(val reason: Int) : DownloadStatus()
+
         object UNKNOWN : DownloadStatus()
     }
 }

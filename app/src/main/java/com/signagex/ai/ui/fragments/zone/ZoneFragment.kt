@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
+import androidx.core.view.doOnLayout
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import com.signagex.ai.FragmentFactory
@@ -144,7 +145,13 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 )
             ) {
                 is AdSlotPlayDecision.Skipped -> {
-                    Log.d(TAG, "ad slot skipped (${mediaItem.id}), trying next item")
+                    // SGX-054: log WHY. A skipped slot leaves the zone blank, so the reason
+                    // is the whole story when someone asks why half the screen is black.
+                    Log.w(
+                        TAG,
+                        "ad slot skipped (${mediaItem.id}) in zone ${parentCampaign.id}: " +
+                            "${decision.reason} — trying next item",
+                    )
                     skippedCount++
                 }
 
@@ -152,7 +159,14 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     val play = decision.play
                     pendingAdPlay = play
                     pendingContentTracker = null // ad-slot — no content PoP
-                    loadFragment(play.resolvedMedia)
+                    if (!loadFragment(play.resolvedMedia)) {
+                        // Nothing was displayed, so this is a failed play, not a completed
+                        // one — and the zone must move on rather than hold a blank frame.
+                        proofOfPlayRepository.recordFailedPlay(play, errorMessage = "no_renderer")
+                        pendingAdPlay = null
+                        skippedCount++
+                        continue
+                    }
                     val duration = if (playlistSize == 1) {
                         Int.MAX_VALUE
                     } else {
@@ -165,7 +179,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 is AdSlotPlayDecision.NotAdSlot -> {
                     // Start tracking this content play for proof-of-play
                     pendingContentTracker = ContentPlayTracker(mediaItem)
-                    loadFragment(mediaItem)
+                    if (!loadFragment(mediaItem)) {
+                        pendingContentTracker = null
+                        skippedCount++
+                        continue
+                    }
                     if (playlistSize == 1) {
                         // Single-item playlist never re-enters this loop, so there's no
                         // natural point to finalize the play. Flush it periodically instead.
@@ -221,12 +239,26 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
     }
 
-    private fun loadFragment(mediaItem: MediaItem) {
+    /**
+     * @return true when a fragment was actually put on screen. False means this media item
+     *         cannot be rendered — the caller must skip it instead of leaving the zone blank.
+     *         Silently ignoring the null here is what turned an unsupported media type into an
+     *         unexplained black zone (SGX-051).
+     */
+    private fun loadFragment(mediaItem: MediaItem): Boolean {
         val fragment = FragmentFactory.create(mediaItem)
+        if (fragment == null) {
+            Log.w(
+                TAG,
+                "no renderer for '${mediaItem.mediaType}' in zone " +
+                    "${mParentCampaign.id} — skipping ${mediaItem.mediaUrl}",
+            )
+            return false
+        }
 
-        fragment?.let { displayFragment(fragment) }
+        displayFragment(fragment)
         Log.d(TAG, "media path ${mediaItem.mediaUrl}")
-
+        return true
     }
 
     private fun displayFragment(fragment: BaseFragment) {
@@ -242,6 +274,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
      * 2. 2-second gap between zone loads — gives system time to GC and stabilize
      * 3. Memory check before video zones — skip video if < 200MB available
      * 4. Non-video zones (images/webviews) load first — lighter on memory
+     *
+     * SGX-055: the layout maths runs on [mainFrameLayout]'s MEASURED size, so it has to wait
+     * for the first layout pass. Nested zones used to be positioned from the screen resolution
+     * and the root campaign resolution, which is only correct one level deep — see
+     * [com.signagex.ai.playlist.ZoneManager.nestedFrameLayout].
      */
     private fun handleNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
         if (nestedZones.isEmpty()) {
@@ -249,30 +286,47 @@ class ZoneFragment : Fragment(), IPlaylistController {
             return
         }
 
+        mainFrameLayout.doOnLayout {
+            if (!isAdded || activity == null) return@doOnLayout
+            layoutNestedZones(nestedZones, parentCampaign)
+        }
+    }
+
+    private fun layoutNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
         val nestedCampaignWidth = nestedZones.maxOf { it.x + it.width }
         val nestedCampaignHeight = nestedZones.maxOf { it.y + it.height }
 
-        Log.d(
-            TAG, "handleNestedZones: ${nestedZones.size} zones, " +
+        // The container this nested campaign has to fill. At the root this is the zone box
+        // PlayerActivity built from the campaign resolution; deeper down it is the box the
+        // enclosing nested campaign built — either way it is already in screen pixels, which
+        // is exactly what the scaling needs and what the old screen-resolution maths got wrong
+        // from depth 2 onwards.
+        val containerWidth = mainFrameLayout.width
+        val containerHeight = mainFrameLayout.height
+        if (containerWidth <= 0 || containerHeight <= 0) {
+            Log.e(
+                TAG,
+                "nested zones of zone ${parentCampaign.id} have no container size " +
+                    "(${containerWidth}x${containerHeight}) — nothing can be positioned",
+            )
+            return
+        }
+
+        Log.i(
+            TAG, "handleNestedZones: zone ${parentCampaign.id}, ${nestedZones.size} zones, " +
                     "nested canvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
-                    "parent campaign res=${mCampaignResolution.width}x${mCampaignResolution.height}"
+                    "container=${containerWidth}x${containerHeight}"
         )
 
         // Sort: non-video first, video last
-        val sortedZones = nestedZones.sortedBy { zone ->
-            val hasVideo = zone.mediaItems.any { item ->
-                item.mediaType?.startsWith("video") == true ||
-                        item.mediaType == "video" || item.mediaType == "video/mp4" ||
-                        item.mediaType == "video/mov" || item.mediaType == "video/mkv"
-            }
-            if (hasVideo) 1 else 0
-        }
+        val sortedZones = nestedZones.sortedBy { zone -> if (zone.needsVideoDecoder()) 1 else 0 }
 
         // Create all FrameLayouts immediately (zero memory cost)
         val zoneLayouts = sortedZones.map { zone ->
             val zoneLayout = nestedFrameLayout(
-                parentCampaign, zone, requireContext(),
-                mCampaignResolution, nestedCampaignWidth, nestedCampaignHeight,
+                zone, requireContext(),
+                containerWidth, containerHeight,
+                nestedCampaignWidth, nestedCampaignHeight,
             )
             mainFrameLayout.addView(zoneLayout)
             Pair(zone, zoneLayout.id)
@@ -280,6 +334,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
         // SGX-041: Load zones SEQUENTIALLY in a single coroutine — delays cannot collapse
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+            var previousZoneUsedDecoder = false
             for ((index, pair) in zoneLayouts.withIndex()) {
                 val (zone, layoutId) = pair
 
@@ -288,19 +343,18 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     return@launch
                 }
 
-                // Delay between zones (skip delay for the first one)
-                if (index > 0) {
-                    delay(2000L) // 2s between each zone — gives system time to GC
+                val isVideoZone = zone.needsVideoDecoder()
+
+                // SGX-055: the gap only exists to keep two MediaCodec allocations apart, so
+                // only pay it around a video zone. Charging every zone 2s meant a 3-level
+                // campaign of plain images finished drawing ~6s late, which on screen reads
+                // as a broken layout rather than a slow one.
+                if (index > 0 && (isVideoZone || previousZoneUsedDecoder)) {
+                    delay(VIDEO_ZONE_STAGGER_MS)
                 }
+                previousZoneUsedDecoder = isVideoZone
 
                 if (!isAdded || activity == null) return@launch
-
-                // Check if this zone has video content
-                val isVideoZone = zone.mediaItems.any { item ->
-                    item.mediaType?.startsWith("video") == true ||
-                            item.mediaType == "video" || item.mediaType == "video/mp4" ||
-                            item.mediaType == "video/mov" || item.mediaType == "video/mkv"
-                }
 
                 // SGX-042: Memory gate for video zones — skip if memory too low
                 if (isVideoZone && isMemoryLow()) {
@@ -320,6 +374,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
             }
             Log.i(TAG, "All ${zoneLayouts.size} nested zones loaded")
         }
+    }
+
+    /** True when any media in this zone needs a video decoder (MediaCodec) to render. */
+    private fun CampaignZone.needsVideoDecoder(): Boolean = mediaItems.any { item ->
+        item.mediaType?.startsWith("video") == true
     }
 
     /**
@@ -366,6 +425,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_CAMPAIGN_ID = "campaign_id"
         private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
         private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
+
+        /** SGX-041: gap between two MediaCodec allocations, so they never land together. */
+        private const val VIDEO_ZONE_STAGGER_MS = 2_000L
         const val TAG = "ZoneFragment"
 
         fun newInstance(

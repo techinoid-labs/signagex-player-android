@@ -9,5 +9,40 @@
     <string name="accessibility_message">Enable Accessibility for SignageX AI</string>
     <string name="accessibility_service_description">Accessibility service is used to capture screenshots of the player while playing content.</string>
 
+    <!-- Exit confirmation popup -->
+    <string name="exit_dialog_title">Exit SignageX AI?</string>
+    <string name="exit_dialog_subtitle">This screen will stop playing content until the player is opened again.</string>
+    <string name="exit_dialog_keep_playing">Keep Playing</string>
+    <string name="exit_dialog_exit">Exit Player</string>
+    <string name="exit_dialog_logo_description">Organisation logo</string>
+    <string name="exit_dialog_countdown">Resuming playback in %1$ds</string>
+    <string name="exit_dialog_no_organization">No organisation details yet — this player has not received a response from the CMS.</string>
+    <string name="exit_dialog_label_player_name">Player Name</string>
+    <string name="exit_dialog_label_player_code">Player Code</string>
+    <string name="exit_dialog_label_paired">Paired</string>
+
+    <!-- Stop screens: shown instead of the pairing code when POST player/connection
+         returns action_stop_player. Every message ends by saying the screen comes back on
+         its own, because nothing is deleted on a stop and no one needs to touch the box. -->
+    <string name="stop_licence_removed_title">This screen\'s licence was removed</string>
+    <string name="stop_licence_removed_message">Your administrator can restore it from the SignageX dashboard. This screen will resume automatically.</string>
+
+    <string name="stop_org_expired_title">Subscription expired</string>
+    <string name="stop_org_expired_message">This account\'s subscription has lapsed. Contact your administrator to reactivate. This screen will resume automatically.</string>
+
+    <string name="stop_demo_expired_title">Free trial ended</string>
+    <string name="stop_demo_expired_message">This account\'s trial has finished. Upgrade from the SignageX dashboard to resume. This screen will resume automatically.</string>
+
+    <string name="stop_org_inactive_title">Account suspended</string>
+    <string name="stop_org_inactive_message">Contact your administrator. This screen will resume automatically.</string>
+
+    <string name="stop_org_suspended_title">Playback paused</string>
+    <string name="stop_org_suspended_message">This screen\'s provider account needs attention. Contact your administrator. This screen will resume automatically.</string>
+
+    <string name="stop_unknown_title">Playback stopped</string>
+    <string name="stop_unknown_message">This screen has been stopped from the SignageX dashboard. Contact your administrator. This screen will resume automatically.</string>
+
+    <!-- Small footer so support can identify the box. Deliberately NOT a pairing prompt. -->
+    <string name="stop_player_code">Player code: %1$s</string>
 
 </resources>

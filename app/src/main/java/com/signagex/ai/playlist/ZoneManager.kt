@@ -47,43 +47,65 @@ object ZoneManager {
     }
 
     /**
-     * Creates a FrameLayout for a nested campaign zone, correctly scaled so that the full
-     * nested campaign canvas fits inside the parent zone's pixel area.
+     * Creates a FrameLayout for one zone of a nested campaign, scaled so that the whole nested
+     * campaign canvas maps onto [containerWidthPx] x [containerHeightPx] — the pixel size of the
+     * container this nested campaign is being rendered into.
      *
-     * @param pZone                  The parent zone (in the main campaign's coordinate space)
+     * SGX-055: the container size is passed in, it is NOT derived from the screen resolution any
+     * more. The old version computed the parent zone's pixel size as
+     * `pZone.width / parentCampaignRes.width * screenWidth`, which is only true at the FIRST
+     * level of nesting. A campaign nested inside a campaign nested inside a campaign has zone
+     * coordinates expressed in ITS OWN parent's canvas, not in the root campaign's 1280x720, so
+     * from depth 2 downwards every zone came out roughly 2x too large and was clipped by its
+     * container: on the 3-level test campaign only "A", "C" and "E" were visible — "B" and "D"
+     * were pushed off the right edge of their zone. Measuring the container instead makes the
+     * maths identical at every depth.
+     *
      * @param nZone                  The nested zone to position (in the nested campaign's coordinate space)
      * @param context                Android context
-     * @param parentCampaignRes      Resolution of the main/parent campaign (e.g. 1280×720)
+     * @param containerWidthPx       Measured width of the view this nested campaign renders into
+     * @param containerHeightPx      Measured height of the view this nested campaign renders into
      * @param nestedCampaignWidth    Total canvas width of the nested campaign (derived from nested zones)
      * @param nestedCampaignHeight   Total canvas height of the nested campaign (derived from nested zones)
      */
     fun nestedFrameLayout(
-        pZone: CampaignZone,
         nZone: CampaignZone,
         context: Context,
-        parentCampaignRes: Resolution = Resolution(1280, 720),
-        nestedCampaignWidth: Int = 1280,
-        nestedCampaignHeight: Int = 720,
+        containerWidthPx: Int,
+        containerHeightPx: Int,
+        nestedCampaignWidth: Int,
+        nestedCampaignHeight: Int,
     ): FrameLayout {
-        val screenDimens = ScreenUtils.getDeviceResolution(context)
-
-        // Pixel dimensions of the parent zone on screen
-        val pZonePixelWidth = pZone.width.toFloat() * screenDimens.first / parentCampaignRes.width
-        val pZonePixelHeight = pZone.height.toFloat() * screenDimens.second / parentCampaignRes.height
-
-        // Scale nested zones from their own coordinate space to the parent zone's pixel space
-        val widthScale = pZonePixelWidth / nestedCampaignWidth
-        val heightScale = pZonePixelHeight / nestedCampaignHeight
-
-        Log.d(TAG, "nestedFrameLayout: pZone=${pZone.width}x${pZone.height}, " +
-                "pZonePixels=${pZonePixelWidth.toInt()}x${pZonePixelHeight.toInt()}, " +
-                "nestedCanvas=${nestedCampaignWidth}x${nestedCampaignHeight}, " +
-                "scale=${widthScale}x${heightScale}")
+        // SGX-053: the nested canvas is mapped onto the container's SHAPE, so the zone is
+        // always filled edge to edge — the same thing the CMS preview does.
+        //
+        // The two scales are independent on purpose. A nested campaign is authored on its own
+        // canvas (typically 1280x720, 16:9) and then dropped into a zone of a completely
+        // different shape — zone 2 of the test campaign is 647x720, i.e. 0.9:1 portrait, which
+        // lands as 970x1080 on a 1080p screen. A 16:9 layout cannot fill a 0.9:1 box while
+        // keeping its aspect: a uniform fit leaves ~50% of the zone as black bars (measured:
+        // 267px top and bottom), and a uniform cover pushes half the nested layout off screen.
+        // Treating the nested zone coordinates as proportions of the container is the only
+        // option that fills the zone AND keeps every nested zone on screen.
+        //
+        // The distortion this introduces is absorbed by the media, not the layout: images and
+        // video crop to fill their zone (ImageFragment / ExoPlayerFragment), so nothing shows
+        // a letterbox. That is what makes the player match the CMS preview.
+        val widthScale = containerWidthPx.toFloat() / nestedCampaignWidth.coerceAtLeast(1)
+        val heightScale = containerHeightPx.toFloat() / nestedCampaignHeight.coerceAtLeast(1)
 
         val scaledX = (nZone.x * widthScale).roundToInt()
         val scaledY = (nZone.y * heightScale).roundToInt()
         val scaledWidth = (nZone.width * widthScale).roundToInt()
         val scaledHeight = (nZone.height * heightScale).roundToInt()
+
+        Log.d(
+            TAG,
+            "nestedFrameLayout: zone=${nZone.id} src=${nZone.x},${nZone.y} ${nZone.width}x${nZone.height} " +
+                "canvas=${nestedCampaignWidth}x${nestedCampaignHeight} " +
+                "container=${containerWidthPx}x${containerHeightPx} " +
+                "scale=${widthScale}x${heightScale} -> ${scaledX},${scaledY} ${scaledWidth}x${scaledHeight}",
+        )
 
         val frameLayout = FrameLayout(context)
         val layoutParams = ViewGroup.LayoutParams(scaledWidth, scaledHeight)

@@ -1,0 +1,839 @@
+--------- beginning of main
+06-15 20:05:56.398   335  9977 I keystore2: keystore2::watchdog: Watchdog thread idle -> terminating. Have a great day.
+--------- beginning of system
+06-15 20:05:56.549   625  5822 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.signagex.ai/.ui.activity.LandingActivity} from uid 2000
+06-15 20:05:56.565   625  5822 W ActivityTaskManager: Can't find TaskDisplayArea to determine support for multi window. Task id=7409 attached=false
+06-15 20:05:56.570   625  5822 D CompatibilityChangeReporter: Compat change id reported: 174042980; UID 10143; state: DISABLED
+06-15 20:05:56.571   625  5822 D CompatibilityChangeReporter: Compat change id reported: 184838306; UID 10143; state: DISABLED
+06-15 20:05:56.572   625  5822 D CompatibilityChangeReporter: Compat change id reported: 185004937; UID 10143; state: DISABLED
+06-15 20:05:56.573   625  5822 D CompatibilityChangeReporter: Compat change id reported: 181136395; UID 10143; state: DISABLED
+06-15 20:05:56.573   625  5822 D CompatibilityChangeReporter: Compat change id reported: 174042936; UID 10143; state: DISABLED
+06-15 20:05:56.575   625  5822 D CompatibilityChangeReporter: Compat change id reported: 197654537; UID 10143; state: ENABLED
+06-15 20:05:56.587   625   646 D CompatibilityChangeReporter: Compat change id reported: 135634846; UID 10143; state: DISABLED
+06-15 20:05:56.588   625   646 D CompatibilityChangeReporter: Compat change id reported: 177438394; UID 10143; state: DISABLED
+06-15 20:05:56.588   625   646 D CompatibilityChangeReporter: Compat change id reported: 135772972; UID 10143; state: DISABLED
+06-15 20:05:56.588   625   646 D CompatibilityChangeReporter: Compat change id reported: 135754954; UID 10143; state: ENABLED
+06-15 20:05:56.588   625   653 D CompatibilityChangeReporter: Compat change id reported: 143937733; UID 10143; state: ENABLED
+06-15 20:05:56.599   425   425 D Zygote  : Forked child process 10169
+06-15 20:05:56.599   625   653 I ActivityManager: Start proc 10169:com.signagex.ai/u0a143 for pre-top-activity {com.signagex.ai/com.signagex.ai.ui.activity.LandingActivity}
+06-15 20:05:56.601 10169 10169 I Zygote  : seccomp disabled by setenforce 0
+06-15 20:05:56.603 10169 10169 I com.signagex.a: Late-enabling -Xcheck:jni
+06-15 20:05:56.643  2355  2367 I adbd    : jdwp connection from 10169
+06-15 20:05:56.687   783   871 D SplashScreenView: Build android.window.SplashScreenView{4d1adec V.E...... ......ID 0,0-0,0}
+06-15 20:05:56.687   783   871 D SplashScreenView: Icon: view: null drawable: null size: 0
+06-15 20:05:56.687   783   871 D SplashScreenView: Branding: view: android.view.View{cd25b5 G.ED..... ......I. 0,0-0,0 #10204a9 android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+06-15 20:05:56.725   625   693 D CompatibilityChangeReporter: Compat change id reported: 171306433; UID 10143; state: ENABLED
+06-15 20:05:56.821   625  5822 D CompatibilityChangeReporter: Compat change id reported: 197654537; UID 10058; state: DISABLED
+06-15 20:05:57.006 10169 10169 D CompatibilityChangeReporter: Compat change id reported: 171979766; UID 10143; state: ENABLED
+06-15 20:05:57.293 10169 10169 V GraphicsEnvironment: ANGLE Developer option for 'com.signagex.ai' set to: 'default'
+06-15 20:05:57.293 10169 10169 V GraphicsEnvironment: ANGLE GameManagerService for com.signagex.ai: false
+06-15 20:05:57.294 10169 10169 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+06-15 20:05:57.296 10169 10169 D NetworkSecurityConfig: Using Network Security Config from resource network_security_config debugBuild: true
+06-15 20:05:57.301 10169 10169 D NetworkSecurityConfig: Using Network Security Config from resource network_security_config debugBuild: true
+06-15 20:05:57.317 10169 10169 D WM-WrkMgrInitializer: Initializing WorkManager with default configuration.
+06-15 20:05:57.346   625  5822 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+06-15 20:05:57.346   625  5822 D PackageManager: Clear ephemeral installer activity
+06-15 20:05:57.346 10169 10169 D WM-PackageManagerHelper: androidx.work.impl.background.systemjob.SystemJobService enabled
+06-15 20:05:57.346 10169 10169 D WM-Schedulers: Created SystemJobScheduler and enabled SystemJobService
+06-15 20:05:57.404 10169 10169 D AppCompatDelegate: Checking for metadata for AppLocalesMetadataHolderService : Service not found
+06-15 20:05:57.445 10169 10187 D CompatibilityChangeReporter: Compat change id reported: 160794467; UID 10143; state: ENABLED
+06-15 20:05:57.453 10169 10169 W com.signagex.a: Accessing hidden method Landroid/view/View;->computeFitSystemWindows(Landroid/graphics/Rect;Landroid/graphics/Rect;)Z (unsupported, reflection, allowed)
+06-15 20:05:57.453 10169 10169 W com.signagex.a: Accessing hidden method Landroid/view/ViewGroup;->makeOptionalFitsSystemWindows()V (unsupported, reflection, allowed)
+06-15 20:05:57.480 10169 10169 I LandingActivity: checking overlay permissions
+06-15 20:05:57.481   625  5263 I ActivityTaskManager: START u0 {act=android.settings.action.MANAGE_OVERLAY_PERMISSION dat=package:com.signagex.ai cmp=com.android.settings/.Settings$OverlaySettingsActivity} from uid 10143
+06-15 20:05:57.576   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:05:57.576   520  2011 D RIL RILU: device is 0x8168
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:05:57.576   520  2011 D RIL RILU: device is 0x3588
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: **************1********************
+06-15 20:05:57.576   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:05:57.576   625  5263 D CompatibilityChangeReporter: Compat change id reported: 174042980; UID 1000; state: DISABLED
+06-15 20:05:57.577   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:05:57.577   520  2011 D RIL RILC: USB can't find at device
+06-15 20:05:57.579   625   646 I ActivityManager: com.android.settings is exempt from freezer
+06-15 20:05:57.579   625   646 D CompatibilityChangeReporter: Compat change id reported: 135634846; UID 1000; state: DISABLED
+06-15 20:05:57.579   625   646 D CompatibilityChangeReporter: Compat change id reported: 177438394; UID 1000; state: DISABLED
+06-15 20:05:57.579   625   646 D CompatibilityChangeReporter: Compat change id reported: 135772972; UID 1000; state: DISABLED
+06-15 20:05:57.579   625   646 D CompatibilityChangeReporter: Compat change id reported: 135754954; UID 1000; state: ENABLED
+06-15 20:05:57.588   425   425 D Zygote  : Forked child process 10192
+06-15 20:05:57.589   625   653 I ActivityManager: Start proc 10192:com.android.settings/1000 for pre-top-activity {com.android.settings/com.android.settings.Settings$OverlaySettingsActivity}
+06-15 20:05:57.591 10192 10192 I Zygote  : seccomp disabled by setenforce 0
+06-15 20:05:57.596  2355  2367 I adbd    : jdwp connection from 10192
+06-15 20:05:57.607   625  5822 D CompatibilityChangeReporter: Compat change id reported: 181136395; UID 1000; state: DISABLED
+06-15 20:05:57.607   625  5822 D CompatibilityChangeReporter: Compat change id reported: 174042936; UID 1000; state: DISABLED
+06-15 20:05:57.608 10192 10192 D CompatibilityChangeReporter: Compat change id reported: 171979766; UID 1000; state: ENABLED
+06-15 20:05:57.648 10192 10192 W ndroid.setting: ClassLoaderContext shared library size mismatch. Expected=3, found=1 (PCL[]{PCL[/system/framework/org.apache.http.legacy.jar*3239720430]#PCL[/system_ext/framework/androidx.window.extensions.jar*3811021355]#PCL[/system_ext/framework/androidx.window.sidecar.jar*3784700204]} | PCL[]{PCL[/system/framework/org.apache.http.legacy.jar*3239720430]})
+06-15 20:05:57.728 10192 10192 V GraphicsEnvironment: ANGLE Developer option for 'com.android.settings' set to: 'default'
+06-15 20:05:57.729 10192 10192 V GraphicsEnvironment: ANGLE GameManagerService for com.android.settings: false
+06-15 20:05:57.729 10192 10192 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+06-15 20:05:57.729 10192 10192 D NetworkSecurityConfig: No Network Security Config specified, using platform default
+06-15 20:05:57.730 10192 10192 D NetworkSecurityConfig: No Network Security Config specified, using platform default
+06-15 20:05:57.764 10192 10192 D SettingsSliceProvider: init
+06-15 20:05:57.764 10192 10192 D SettingsSliceProvider: onCreateSliceProvider
+06-15 20:05:57.774 10192 10192 D EmbeddingCompat: Embedding extension version not found
+06-15 20:05:57.775 10192 10192 D EmbeddingBackend: No supported embedding extension found
+06-15 20:05:57.777 10192 10192 D ActivityEmbeddingUtils: isFlagEnabled = true
+06-15 20:05:57.777 10192 10192 D ActivityEmbeddingUtils: isSplitSupported = false
+06-15 20:05:57.777 10192 10192 D ActivityEmbeddingCtrl: Not support this feature now
+06-15 20:05:57.787 10192 10192 D ActivityEmbeddingUtils: isFlagEnabled = true
+06-15 20:05:57.787 10192 10192 D ActivityEmbeddingUtils: isSplitSupported = false
+06-15 20:05:57.823 10192 10192 D SettingsActivity: Starting onCreate
+06-15 20:05:57.850 10192 10192 D SettingsActivity: Starting to set activity title
+06-15 20:05:57.850 10192 10192 D SettingsActivity: Done setting title
+06-15 20:05:57.850 10192 10192 D SettingsActivity: Switching to fragment com.android.settings.applications.manageapplications.ManageApplications
+06-15 20:05:57.888   625  5263 D CompatibilityChangeReporter: Compat change id reported: 135920175; UID 10143; state: LOGGED
+06-15 20:05:57.890 10192 10192 D SettingsActivity: Executed frag manager pendingTransactions
+06-15 20:05:57.917 10192 10192 D ManageApplications: Enabling filter Apps with permission
+06-15 20:05:57.917 10192 10192 D ManageApplications: Auto selecting filter com.android.settings.applications.manageapplications.AppFilterItem@b14ae49c Apps with permission
+06-15 20:05:57.922 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=true
+06-15 20:05:57.922 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=true
+06-15 20:05:57.922 10192 10192 D ManageApplications: Selecting filter Apps with permission
+06-15 20:05:57.922 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=true
+06-15 20:05:57.924 10192 10192 I ManageApplications: Resume!  mResumed=false
+06-15 20:05:57.930 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=true
+06-15 20:05:57.936   625  5822 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+06-15 20:05:57.936   625  5822 D PackageManager: Clear ephemeral installer activity
+06-15 20:05:57.940 10192 10215 D SettingsActivity: Enabled state changed for some tiles, reloading all categories {com.android.settings/com.android.settings.Settings$PowerUsageSummaryActivity},
+06-15 20:05:57.940 10192 10217 W CategoryManager: Category is null, no tiles
+06-15 20:05:57.979 10192 10192 W UnsafeUtil: platform method missing - proto runtime falling back to safer methods: java.lang.NoSuchMethodException: sun.misc.Unsafe.copyMemory [class java.lang.Object, long, class java.lang.Object, long, long]
+06-15 20:05:57.984 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.984 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.packageinstaller of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.984 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.chrome of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.gallery3d of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.webview of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.ttxapps.wifiadb of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.nordvpn.android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.inkwired.droidinfo of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.985 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package launcher.mpm.plugin of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:57.986   625  2960 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+06-15 20:05:57.986   625  2960 D PackageManager: Clear ephemeral installer activity
+06-15 20:05:57.989 10192 10217 D SettingsActivity: Enabled state changed for some tiles, reloading all categories {com.android.settings/com.android.settings.Settings$PowerUsageSummaryActivity},
+06-15 20:05:58.040 10192 10192 I RenderThread: type=1400 audit(0.0:18589): avc: denied { open } for path="/dev/__properties__/u:object_r:vendor_default_prop:s0" dev="tmpfs" ino=283 scontext=u:r:system_app:s0 tcontext=u:object_r:vendor_default_prop:s0 tclass=file permissive=1
+06-15 20:05:58.040 10192 10192 I RenderThread: type=1400 audit(0.0:18590): avc: denied { getattr } for path="/dev/__properties__/u:object_r:vendor_default_prop:s0" dev="tmpfs" ino=283 scontext=u:r:system_app:s0 tcontext=u:object_r:vendor_default_prop:s0 tclass=file permissive=1
+06-15 20:05:58.040 10192 10192 I RenderThread: type=1400 audit(0.0:18591): avc: denied { map } for path="/dev/__properties__/u:object_r:vendor_default_prop:s0" dev="tmpfs" ino=283 scontext=u:r:system_app:s0 tcontext=u:object_r:vendor_default_prop:s0 tclass=file permissive=1
+06-15 20:05:58.075 10192 10209 I mali_so : [File] : hardware/arm/maliT760/driver/product/base/src/mali_base_kbase.c; [Line] : 1315; [Func] : base_context_deal_with_version_affairs_rk_ext;
+06-15 20:05:58.075 10192 10209 I mali_so : arm_release_ver of this mali_so is 'g13p0-01eac0', rk_so_ver is '3@0 '.
+06-15 20:05:58.075 10192 10209 I mali_so : [File] : hardware/arm/maliT760/driver/product/base/src/mali_base_kbase.c; [Line] : 1331; [Func] : base_context_deal_with_version_affairs_rk_ext;
+06-15 20:05:58.075 10192 10209 I mali_so : arm_release_vers are match. to set the full mali_ver 'g13p0-01eac0-x-3@0' as value of 'sys.gmali.version'.
+06-15 20:05:58.103   302   302 I hwservicemanager: getTransport: Cannot find entry android.hardware.configstore@1.0::ISurfaceFlingerConfigs/default in either framework or device VINTF manifest.
+06-15 20:05:58.128   339   480 E HWComposer: getSupportedContentTypes: getSupportedContentTypes failed for display 0: Unsupported (8)
+06-15 20:05:58.130   339   480 E HWComposer: getSupportedContentTypes: getSupportedContentTypes failed for display 1: Unsupported (8)
+06-15 20:05:58.349   625   703 I RoleService: Granting default roles...
+06-15 20:05:58.349   625   643 D CompanionDeviceManagerService: onPackageModified(packageName = com.signagex.ai)
+06-15 20:05:58.349   625   643 D CompanionDeviceManagerService: onPackageModified(packageName = com.android.settings)
+06-15 20:05:58.368   625   625 I Telecom : DefaultDialerCache: Refreshing default dialer for user 0: now null: DDC.oR@ARs
+06-15 20:05:58.369   625   625 I Telecom : DefaultDialerCache: Refreshing default dialer for user 0: now null: DDC.oR@ARw
+06-15 20:05:58.405   916   916 E PhoneInterfaceManager: [PhoneIntfMgr] getCarrierPackageNamesForIntentAndPhone: No UICC
+06-15 20:05:58.405   916   916 D CarrierSvcBindHelper: No carrier app for: 0
+06-15 20:05:58.406   916   916 E PhoneInterfaceManager: [PhoneIntfMgr] getCarrierPackageNamesForIntentAndPhone: No UICC
+06-15 20:05:58.406   916   916 D CarrierSvcBindHelper: No carrier app for: 0
+06-15 20:05:58.452  9984 10007 I PermissionControllerServiceImpl: Updating user sensitive for uid 10143
+06-15 20:05:58.453   625   711 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS | 
+06-15 20:05:58.474  9984 10007 I PermissionControllerServiceImpl: Updating user sensitive for uid 1000
+06-15 20:05:58.485  9984 10035 W Role    : Cannot get ApplicationInfo for default holder: com.android.contacts
+06-15 20:05:58.568   625   651 W Searchables: No global search activity found
+06-15 20:05:58.596   625   651 W VoiceInteractionManager: no available voice recognition services found for user 0
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f0802d9.
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f12162a.
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f0802d8.
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f12068f.
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f0802d7.
+06-15 20:05:58.602   625   651 E system_server: No package ID 7f found for ID 0x7f120e87.
+06-15 20:05:58.653   625   651 W Searchables: No global search activity found
+06-15 20:05:58.654   625   651 W VoiceInteractionManager: no available voice recognition services found for user 0
+06-15 20:05:58.754 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=false
+06-15 20:05:58.755 10192 10192 I Choreographer: Skipped 45 frames!  The application may be doing too much work on its main thread.
+06-15 20:05:58.797 10192 10206 I OpenGLRenderer: Davey! duration=763ms; Flags=1, FrameTimelineVsyncId=123039, IntendedVsync=13062331396022, Vsync=13062331396022, InputEventId=0, HandleInputStart=13062332040278, AnimationStart=13062332040862, PerformTraversalsStart=13062332040862, DrawStart=13062474801210, FrameDeadline=13062347789464, FrameInterval=13062332024528, FrameStartTime=16393442, SyncQueued=13062478767293, SyncStart=13062478809002, IssueDrawCommandsStart=13062479030960, SwapBuffers=13063084961521, FrameCompleted=13063095312772, DequeueBufferDuration=871208, QueueBufferDuration=454417, GpuCompleted=13063095312772, SwapBuffersCompleted=13063093970230, DisplayPresentTime=0, 
+06-15 20:05:58.814 10192 10206 I OpenGLRenderer: Davey! duration=753ms; Flags=0, FrameTimelineVsyncId=123042, IntendedVsync=13062347894993, Vsync=13063085599883, InputEventId=0, HandleInputStart=13063099482147, AnimationStart=13063099482731, PerformTraversalsStart=13063099546314, DrawStart=13063099717814, FrameDeadline=13062380681877, FrameInterval=13063099467564, FrameStartTime=16393442, SyncQueued=13063099862189, SyncStart=13063099890772, IssueDrawCommandsStart=13063099924897, SwapBuffers=13063100474981, FrameCompleted=13063100934939, DequeueBufferDuration=9625, QueueBufferDuration=223416, GpuCompleted=13063100934939, SwapBuffersCompleted=13063100841897, DisplayPresentTime=0, 
+06-15 20:05:58.817   625   643 I ActivityTaskManager: Displayed com.android.settings/.Settings$OverlaySettingsActivity: +2s202ms
+06-15 20:05:59.135   625  5822 W InputManager-JNI: Input channel object '685d375 Splash Screen com.signagex.ai (client)' was disposed without first being removed with the input manager!
+06-15 20:05:59.148  6879  6887 W app_process: Reducing the number of considered missed Gc histogram windows from 155 to 100
+06-15 20:05:59.158   783   925 W FrameTracker: Missing SF jank callback for vsyncId: 123092
+06-15 20:05:59.414 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=false
+06-15 20:05:59.423   625  6695 V WindowManager: getPackagePerformanceMode -- ComponentInfo{com.android.settings/com.android.settings.Settings$OverlaySettingsActivity} -- com.android.settings -- mode=0
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.packageinstaller of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.chrome of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.gallery3d of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.webview of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.ttxapps.wifiadb of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.nordvpn.android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.inkwired.droidinfo of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package launcher.mpm.plugin of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.516 10192 10192 D ManageApplications: Not rebuilding until all the app entries loaded. !mHasReceivedLoadEntries=true !mExtraInfoBridgeNull=true !mHasReceivedBridgeCallback=false
+06-15 20:05:59.653   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 66(495619 size) total buffers - 1(520 size) used buffers - 25211/47159 (recycle/alloc) - 22065/47158 (fetch/transfer)
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.packageinstaller of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.chrome of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.gallery3d of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.android.webview of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.ttxapps.wifiadb of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.nordvpn.android of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package com.inkwired.droidinfo of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.878 10192 10213 W AppStateAppOpsBridge: AppOp permission exists for package launcher.mpm.plugin of user 0 but package doesn't exist or did not request [android.permission.SYSTEM_ALERT_WINDOW] access
+06-15 20:05:59.883 10192 10192 D ManageApplications: onRebuildComplete size=4
+06-15 20:05:59.954   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 66(346549 size) total buffers - 1(467 size) used buffers - 25212/47177 (recycle/alloc) - 22082/47176 (fetch/transfer)
+06-15 20:06:00.583   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:00.583   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:00.583   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.583   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.583   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.583   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.584   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:00.584   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:00.584   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.584   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.584   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.584   520  2011 D RIL RILU: **************1********************
+06-15 20:06:00.584   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:00.590   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:00.590   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:03.313  1214  1214 I Thread-1: type=1400 audit(0.0:18592): avc: denied { write } for name="upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:06:03.313  1214  1214 I Thread-1: type=1400 audit(0.0:18593): avc: denied { open } for path="/data/imyun/upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:06:03.317  1214  1214 I Thread-1: type=1400 audit(0.0:18594): avc: denied { getattr } for path="/data/imyun/upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:06:03.395 10169 10245 D ProfileInstaller: Installing profile for com.signagex.ai
+06-15 20:06:03.591   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:03.592   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:03.592   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.592   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.592   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.592   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.592   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:03.593   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:03.593   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.593   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.593   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.593   520  2011 D RIL RILU: **************1********************
+06-15 20:06:03.593   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:03.599   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:03.599   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:05.503   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25248/47220 (recycle/alloc) - 22090/47219 (fetch/transfer)
+06-15 20:06:06.600   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:06.600   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:06.600   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.600   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.600   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.600   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.600   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:06.600   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:06.601   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.601   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.601   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.601   520  2011 D RIL RILU: **************1********************
+06-15 20:06:06.601   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:06.604   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:06.604   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:09.605   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:09.605   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:09.605   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.605   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:09.606   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: **************1********************
+06-15 20:06:09.606   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:09.610   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:09.610   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:10.567   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25270/47242 (recycle/alloc) - 22090/47241 (fetch/transfer)
+06-15 20:06:11.765   424 10155 D resolv  : Idle timeout
+06-15 20:06:11.765   424 10155 D resolv  : Disconnecting
+06-15 20:06:11.774   424 10155 D resolv  : Calling onClosed
+06-15 20:06:11.775   424 10155 D resolv  : Ending loop
+06-15 20:06:11.775   424 10247 D resolv  : No pending queries.  Going idle.
+06-15 20:06:11.776   424 10247 D resolv  : Destructor
+06-15 20:06:11.776   424 10247 D resolv  : Waiting for loop thread to terminate
+06-15 20:06:11.776   424 10247 D resolv  : Destructor completed
+06-15 20:06:11.974   424  1104 I netd    : setProcSysNet(4, 2, eth1, retrans_time_ms, 750) <0.39ms>
+06-15 20:06:11.975   424  1104 I netd    : setProcSysNet(4, 2, eth1, ucast_solicit, 10) <0.15ms>
+06-15 20:06:11.975   424  1104 I netd    : setProcSysNet(6, 2, eth1, retrans_time_ms, 750) <0.19ms>
+06-15 20:06:11.976   424  1104 I netd    : setProcSysNet(6, 2, eth1, ucast_solicit, 10) <0.11ms>
+06-15 20:06:12.611   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:12.611   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:12.611   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.611   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.611   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.611   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.611   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:12.612   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:12.612   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.612   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.612   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.612   520  2011 D RIL RILU: **************1********************
+06-15 20:06:12.612   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:12.617   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:12.617   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:15.614   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25292/47264 (recycle/alloc) - 22090/47263 (fetch/transfer)
+06-15 20:06:15.617   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:15.617   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:15.617   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:15.618   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: **************1********************
+06-15 20:06:15.618   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:15.619   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:15.619   520  2011 D RIL RILC: USB can't find at device
+--------- beginning of kernel
+11-09 20:56:02.697   318   318 I logd    : logdr: UID=2000 GID=2000 PID=10251 b tail=0 logMask=99 pid=0 start=0ns deadline=0ns
+06-15 20:06:18.621   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:18.621   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:18.621   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.621   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.621   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.621   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.622   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:18.622   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:18.622   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.622   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.622   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.622   520  2011 D RIL RILU: **************1********************
+06-15 20:06:18.622   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:18.628   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:18.628   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:20.668   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25314/47286 (recycle/alloc) - 22090/47285 (fetch/transfer)
+06-15 20:06:21.629   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:21.630   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:21.630   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.630   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.630   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.630   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.630   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:21.631   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:21.631   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.631   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.631   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.631   520  2011 D RIL RILU: **************1********************
+06-15 20:06:21.631   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:21.637   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:21.637   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:24.638   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:24.638   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:24.638   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.638   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.638   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.638   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.639   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:24.639   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:24.639   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.639   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.639   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.639   520  2011 D RIL RILU: **************1********************
+06-15 20:06:24.639   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:24.642   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:24.642   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:25.716   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25336/47308 (recycle/alloc) - 22090/47307 (fetch/transfer)
+06-15 20:06:27.643   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:27.644   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:27.644   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.644   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.644   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.644   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.644   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:27.645   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:27.645   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.645   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.645   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.645   520  2011 D RIL RILU: **************1********************
+06-15 20:06:27.645   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:27.651   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:27.651   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:30.653   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:30.653   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:30.653   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.653   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.653   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.653   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.653   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:30.654   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:30.655   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.655   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.655   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.655   520  2011 D RIL RILU: **************1********************
+06-15 20:06:30.655   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:30.657   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:30.657   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:30.765   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25358/47330 (recycle/alloc) - 22090/47329 (fetch/transfer)
+06-15 20:06:33.658   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:33.659   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:33.659   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.659   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.659   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.659   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.659   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:33.660   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:33.660   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.660   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.660   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.660   520  2011 D RIL RILU: **************1********************
+06-15 20:06:33.660   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:33.662   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:33.662   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:35.796   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25380/47352 (recycle/alloc) - 22090/47351 (fetch/transfer)
+06-15 20:06:36.663   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:36.663   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:36.663   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.663   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.663   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.663   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.664   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:36.664   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:36.664   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.664   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.664   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.664   520  2011 D RIL RILU: **************1********************
+06-15 20:06:36.664   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:36.669   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:36.669   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:39.670   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:39.670   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:39.670   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.670   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.670   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.670   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.670   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:39.671   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:39.671   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.671   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.671   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.671   520  2011 D RIL RILU: **************1********************
+06-15 20:06:39.671   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:39.674   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:39.674   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:40.845   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25402/47374 (recycle/alloc) - 22090/47373 (fetch/transfer)
+06-15 20:06:42.675   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:42.675   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:42.675   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.675   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.675   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:42.676   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:42.676   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: **************1********************
+06-15 20:06:42.676   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:42.680   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:42.680   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:45.681   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:45.681   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:45.681   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.681   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.681   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.681   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.681   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:45.681   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:45.681   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.682   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.682   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.682   520  2011 D RIL RILU: **************1********************
+06-15 20:06:45.682   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:45.685   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:45.685   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:45.894   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(93510 size) total buffers - 1(15 size) used buffers - 25424/47396 (recycle/alloc) - 22090/47395 (fetch/transfer)
+06-15 20:06:46.403   440  6912 I C2RKMpiEnc: IDR frame produced
+06-15 20:06:48.686   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:48.686   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:48.686   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.686   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.686   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.686   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.687   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:48.687   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:48.687   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.687   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.687   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.687   520  2011 D RIL RILU: **************1********************
+06-15 20:06:48.687   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:48.691   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:48.691   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:50.943   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(97239 size) total buffers - 1(15 size) used buffers - 25444/47418 (recycle/alloc) - 22092/47417 (fetch/transfer)
+06-15 20:06:51.692   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:51.692   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:51.692   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:51.693   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: **************1********************
+06-15 20:06:51.693   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:51.699   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:51.699   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:54.701   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:54.701   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:54.701   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.701   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.701   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.701   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.702   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:54.702   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:54.702   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.702   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.702   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.702   520  2011 D RIL RILU: **************1********************
+06-15 20:06:54.702   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:54.708   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:54.708   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:54.852   424  1104 I netd    : setProcSysNet(4, 2, eth1, retrans_time_ms, 750) <0.34ms>
+06-15 20:06:54.852   424  1104 I netd    : setProcSysNet(4, 2, eth1, ucast_solicit, 10) <0.12ms>
+06-15 20:06:54.853   424  1104 I netd    : setProcSysNet(6, 2, eth1, retrans_time_ms, 750) <0.20ms>
+06-15 20:06:54.853   424  1104 I netd    : setProcSysNet(6, 2, eth1, ucast_solicit, 10) <0.11ms>
+06-15 20:06:55.992   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(97239 size) total buffers - 1(15 size) used buffers - 25466/47440 (recycle/alloc) - 22092/47439 (fetch/transfer)
+06-15 20:06:57.710   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:06:57.710   520  2011 D RIL RILU: device is 0x8168
+06-15 20:06:57.710   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.710   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.710   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.710   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.711   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:06:57.711   520  2011 D RIL RILU: device is 0x3588
+06-15 20:06:57.711   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.711   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.711   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.711   520  2011 D RIL RILU: **************1********************
+06-15 20:06:57.712   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:06:57.717   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:06:57.717   520  2011 D RIL RILC: USB can't find at device
+06-15 20:06:58.716   625  1673 D DhcpClient: Received packet: e4:b3:18:d0:9e:e5 NAK, reason wrong network
+06-15 20:07:00.719   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:00.719   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:00.719   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.719   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.719   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.719   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.720   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:00.720   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:00.720   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.720   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.720   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.720   520  2011 D RIL RILU: **************1********************
+06-15 20:07:00.720   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:00.726   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:00.726   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:01.074   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25497/47472 (recycle/alloc) - 22093/47471 (fetch/transfer)
+06-15 20:07:02.943  1214  1214 I Thread-1: type=1400 audit(0.0:18595): avc: denied { write } for name="dnsproxyd" dev="tmpfs" ino=544 scontext=u:r:imyun-init:s0 tcontext=u:object_r:dnsproxyd_socket:s0 tclass=sock_file permissive=1
+06-15 20:07:02.943  1214  1214 I Thread-1: type=1400 audit(0.0:18596): avc: denied { connectto } for path="/dev/socket/dnsproxyd" scontext=u:r:imyun-init:s0 tcontext=u:r:netd:s0 tclass=unix_stream_socket permissive=1
+06-15 20:07:02.947   424 10255 D resolv  : GetAddrInfoHandler::run: {100 786532 100 983140 0 0}
+06-15 20:07:02.947   424 10255 D resolv  : resolv_getaddrinfo: explore_fqdn(): ai_family=0 ai_socktype=1 ai_protocol=6
+06-15 20:07:02.949   424 10256 D resolv  : doQuery: (1, 1)
+06-15 20:07:02.949   424 10256 D resolv  : res_nmkquery: (QUERY, IN, A)
+06-15 20:07:02.949   424 10256 D resolv  : res_nopt
+06-15 20:07:02.950   424 10256 D resolv  : res_nopt: ENDS0 DNSSEC
+06-15 20:07:02.950   424 10256 D resolv  : res_nsend
+06-15 20:07:02.951   424 10256 I resolv  : resolv_cache_lookup: lookup
+06-15 20:07:02.951   424 10256 I resolv  : resolv_cache_lookup: NOT IN CACHE (STALE ENTRY 0xb400007c31f1aeb0DISCARDED)
+06-15 20:07:02.951   424 10256 I resolv  : _cache_remove_p: entry 132 removed (count=44)
+06-15 20:07:02.951   424 10256 I resolv  : resolv_populate_res_for_net: netid=100
+06-15 20:07:02.951   424 10256 I resolv  : res_tls_send: performing query over TLS
+06-15 20:07:02.951   424 10256 D resolv  : Sending query of length 128
+06-15 20:07:02.951   424 10256 D resolv  : No socket for query.  Opening socket and sending.
+06-15 20:07:02.952   424 10256 D resolv  : Constructing new socket
+06-15 20:07:02.952   424 10256 D resolv  : DnsTlsSocket is initialized with { mConnectTimeoutMs: 127000, mAsyncHandshake: 0 }
+06-15 20:07:02.952   424 10256 D resolv  : 983140 connecting TCP socket
+06-15 20:07:02.957   424 10256 D resolv  : Setting session
+06-15 20:07:02.957   424 10256 D resolv  :  Calling SSL_connect with mark 0xf0064
+06-15 20:07:02.957   424 10256 D resolv  :  SSL_connect returned -1 with mark 0xf0064
+06-15 20:07:03.112   424 10256 D resolv  :  Calling SSL_connect with mark 0xf0064
+06-15 20:07:03.114   424 10256 D resolv  :  SSL_connect returned 1 with mark 0xf0064
+06-15 20:07:03.114   424 10256 D resolv  : 983140 handshake complete
+06-15 20:07:03.115   424 10256 D resolv  : Initialization succeeded.  Reissuing 1 queries.
+06-15 20:07:03.115   424 10256 D resolv  : Awaiting response
+06-15 20:07:03.115   424 10257 D resolv  : 983140 Writing 130 bytes
+06-15 20:07:03.115   424 10257 D resolv  : 983140 Wrote 130 bytes
+06-15 20:07:03.115   424 10257 D resolv  : 983140 SSL_write complete
+06-15 20:07:03.508   424 10257 D resolv  : reading response
+06-15 20:07:03.509   424 10257 D resolv  : Recording session
+06-15 20:07:03.509   424 10257 D resolv  : Recording session
+06-15 20:07:03.509   424 10257 D resolv  : Too many sessions; trimming
+06-15 20:07:03.509   424 10257 D resolv  : 983140 Expecting response of size 468
+06-15 20:07:03.509   424 10257 D resolv  : 983140 SSL_read complete
+06-15 20:07:03.509   424 10257 D resolv  : Sending result to dispatcher
+06-15 20:07:03.509   424 10256 D resolv  : Got response successfully
+06-15 20:07:03.509   424 10256 I resolv  : res_tls_send: TLS query result: 0
+06-15 20:07:03.509   424 10256 D resolv  : res_nsend: got answer from DoT
+06-15 20:07:03.509   424 10256 I resolv  : answer_getTTL: TTL = 600
+06-15 20:07:03.509   424 10256 I resolv  : _cache_add_p: entry 134 added (count=45)
+06-15 20:07:03.509   424 10256 I resolv  : cache_dump_mru_locked: MRU LIST (45):  134 133 123 119 116 115 114 112 109 108 96 93 86 83 80 77 72 70 69 68 67 65 64 63 62 61 60 59 58 53 57 56 55 54 52 51 50 49 48 47 40 7 8 4 2
+06-15 20:07:03.509   424 10256 D resolv  : doQuery: rcode=0, ancount=1
+06-15 20:07:03.510   424 10255 I ResolverController: No valid NAT64 prefix (100, <unspecified>/0)
+06-15 20:07:03.520  1214  1214 I Thread-1: type=1400 audit(0.0:18597): avc: denied { create } for scontext=u:r:imyun-init:s0 tcontext=u:r:imyun-init:s0 tclass=tcp_socket permissive=1
+06-15 20:07:03.527  1214  1214 I Thread-1: type=1400 audit(0.0:18598): avc: denied { getopt } for scontext=u:r:imyun-init:s0 tcontext=u:r:imyun-init:s0 tclass=tcp_socket permissive=1
+06-15 20:07:03.527  1214  1214 I Thread-1: type=1400 audit(0.0:18599): avc: denied { write } for name="fwmarkd" dev="tmpfs" ino=546 scontext=u:r:imyun-init:s0 tcontext=u:object_r:fwmarkd_socket:s0 tclass=sock_file permissive=1
+06-15 20:07:03.527   424   424 I Binder:424_2: type=1400 audit(0.0:18600): avc: denied { use } for path="socket:[284077]" dev="sockfs" ino=284077 scontext=u:r:netd:s0 tcontext=u:r:imyun-init:s0 tclass=fd permissive=1
+11-09 20:56:47.933   491   491 W audit   : audit_lost=16377 audit_rate_limit=5 audit_backlog_limit=64
+11-09 20:56:47.933   491   491 E audit   : rate limit exceeded
+06-15 20:07:03.728   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:03.728   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:03.728   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.728   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:03.729   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.729   520  2011 D RIL RILU: **************1********************
+06-15 20:07:03.730   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:03.735   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:03.735   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:06.126   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25519/47494 (recycle/alloc) - 22093/47493 (fetch/transfer)
+06-15 20:07:06.736   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:06.737   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:06.737   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.737   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.737   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.737   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.737   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:06.738   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:06.738   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.738   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.738   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.738   520  2011 D RIL RILU: **************1********************
+06-15 20:07:06.738   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:06.742   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:06.742   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:08.079   424  1104 I netd    : setProcSysNet(4, 2, eth1, retrans_time_ms, 750) <0.28ms>
+06-15 20:07:08.079   424  1104 I netd    : setProcSysNet(4, 2, eth1, ucast_solicit, 10) <0.12ms>
+06-15 20:07:08.080   424  1104 I netd    : setProcSysNet(6, 2, eth1, retrans_time_ms, 750) <0.21ms>
+06-15 20:07:08.081   424  1104 I netd    : setProcSysNet(6, 2, eth1, ucast_solicit, 10) <0.17ms>
+06-15 20:07:09.743   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:09.743   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:09.743   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.743   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.743   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:09.744   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:09.744   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: **************1********************
+06-15 20:07:09.744   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:09.748   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:09.748   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:11.169   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25541/47516 (recycle/alloc) - 22093/47515 (fetch/transfer)
+06-15 20:07:12.748   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:12.749   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:12.749   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.749   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.749   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.749   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.749   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:12.750   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:12.750   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.751   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.751   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.751   520  2011 D RIL RILU: **************1********************
+06-15 20:07:12.751   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:12.755   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:12.755   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:15.756   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:15.757   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:15.757   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: **************1********************
+06-15 20:07:15.757   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:15.761   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:15.761   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:16.218   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25563/47538 (recycle/alloc) - 22093/47537 (fetch/transfer)
+06-15 20:07:18.537  1214  1214 I Thread-1: type=1400 audit(0.0:18606): avc: denied { getattr } for laddr=::ffff:192.168.100.132 lport=37778 faddr=::ffff:47.107.162.209 fport=9090 scontext=u:r:imyun-init:s0 tcontext=u:r:imyun-init:s0 tclass=tcp_socket permissive=1
+06-15 20:07:18.540  1214  1214 I Thread-1: type=1400 audit(0.0:18607): avc: denied { write } for name="upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:07:18.540  1214  1214 I Thread-1: type=1400 audit(0.0:18608): avc: denied { open } for path="/data/imyun/upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:07:18.540  1214  1214 I Thread-1: type=1400 audit(0.0:18609): avc: denied { getattr } for path="/data/imyun/upTime.log" dev="mmcblk1p14" ino=784130 scontext=u:r:imyun-init:s0 tcontext=u:object_r:system_data_root_file:s0 tclass=file permissive=1
+06-15 20:07:18.762   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:18.762   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:18.762   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.762   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.762   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.762   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.762   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:18.763   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:18.763   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.763   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.763   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.763   520  2011 D RIL RILU: **************1********************
+06-15 20:07:18.763   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:18.766   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:18.766   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:21.250   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25585/47560 (recycle/alloc) - 22093/47559 (fetch/transfer)
+06-15 20:07:21.767   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:21.768   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:21.768   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.768   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.769   520  2011 D RIL RILU: **************1********************
+06-15 20:07:21.769   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:21.772   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:21.772   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:23.529   424 10257 D resolv  : Idle timeout
+06-15 20:07:23.529   424 10257 D resolv  : Disconnecting
+06-15 20:07:23.530   424 10257 D resolv  : Calling onClosed
+06-15 20:07:23.530   424 10257 D resolv  : Ending loop
+06-15 20:07:23.530   424 10258 D resolv  : No pending queries.  Going idle.
+06-15 20:07:23.530   424 10258 D resolv  : Destructor
+06-15 20:07:23.530   424 10258 D resolv  : Waiting for loop thread to terminate
+06-15 20:07:23.530   424 10258 D resolv  : Destructor completed
+06-15 20:07:23.651   424  1104 I netd    : setProcSysNet(4, 2, eth1, retrans_time_ms, 750) <0.13ms>
+06-15 20:07:23.652   424  1104 I netd    : setProcSysNet(4, 2, eth1, ucast_solicit, 10) <0.09ms>
+06-15 20:07:23.652   424  1104 I netd    : setProcSysNet(6, 2, eth1, retrans_time_ms, 750) <0.11ms>
+06-15 20:07:23.653   424  1104 I netd    : setProcSysNet(6, 2, eth1, ucast_solicit, 10) <0.08ms>
+06-15 20:07:24.773   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:24.773   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:24.773   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.773   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.773   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.773   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.774   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:24.774   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:24.774   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.774   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.774   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.774   520  2011 D RIL RILU: **************1********************
+06-15 20:07:24.774   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:24.778   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:24.778   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:26.299   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25607/47582 (recycle/alloc) - 22093/47581 (fetch/transfer)
+06-15 20:07:27.778   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:27.779   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:27.779   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.779   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.780   520  2011 D RIL RILU: **************1********************
+06-15 20:07:27.780   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:27.783   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:27.783   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:30.784   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:30.784   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:30.784   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.784   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.784   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.784   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.785   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:30.785   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:30.785   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.785   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.785   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.785   520  2011 D RIL RILU: **************1********************
+06-15 20:07:30.785   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:30.788   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:30.788   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:31.349   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25629/47604 (recycle/alloc) - 22093/47603 (fetch/transfer)
+06-15 20:07:33.790   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:33.790   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:33.790   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.790   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:33.791   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: **************1********************
+06-15 20:07:33.791   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:33.798   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:33.798   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:36.398   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25651/47626 (recycle/alloc) - 22093/47625 (fetch/transfer)
+06-15 20:07:36.799   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:36.799   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:36.799   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.799   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.799   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.799   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.799   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:36.800   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:36.800   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.800   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.800   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.800   520  2011 D RIL RILU: **************1********************
+06-15 20:07:36.800   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:36.803   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:36.803   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:39.804   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:39.805   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:39.805   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: **************1********************
+06-15 20:07:39.805   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:39.809   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:39.809   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:41.447   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25673/47648 (recycle/alloc) - 22093/47647 (fetch/transfer)
+06-15 20:07:42.553   625  1673 D DhcpClient: Received packet: e4:b3:18:d0:9e:e5 NAK, reason wrong network
+06-15 20:07:42.810   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:42.810   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:42.810   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.810   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.810   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.810   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.810   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:42.811   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:42.811   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.811   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.811   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.811   520  2011 D RIL RILU: **************1********************
+06-15 20:07:42.811   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:42.814   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:42.814   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:45.815   520  2011 D RIL RILU: vendor is 0x10ec
+06-15 20:07:45.816   520  2011 D RIL RILU: device is 0x8168
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: vendor is 0x1d87
+06-15 20:07:45.816   520  2011 D RIL RILU: device is 0x3588
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: **************1********************
+06-15 20:07:45.816   520  2011 D RIL RILU: find_pci_device is 0
+06-15 20:07:45.820   520  2011 E RIL RILU: cannot find ttyname for AT Port
+06-15 20:07:45.820   520  2011 D RIL RILC: USB can't find at device
+06-15 20:07:46.494   440  6912 D BufferPoolAccessor2.0: bufferpool2 0xf1c43508 : 49(83746 size) total buffers - 1(15 size) used buffers - 25695/47670 (recycle/alloc) - 22093/47669 (fetch/transfer)

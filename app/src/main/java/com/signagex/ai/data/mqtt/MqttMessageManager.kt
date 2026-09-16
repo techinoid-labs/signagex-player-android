@@ -14,6 +14,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_INTERACTIVITY
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
+import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.data.service.AccessibilityEvents
 import com.signagex.ai.data.service.GestureDispatchService
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED
@@ -27,6 +28,7 @@ import org.json.JSONObject
 class MqttMessageManager(val context: Context) {
     private val TAG = "MqttMessageManager"
     private val mPref = SharedPrefsHelper(context)
+    private val playerStateStore = PlayerStateStore(context)
 
     fun parse(message: String) {
         val jsonObject: JSONObject
@@ -64,21 +66,45 @@ class MqttMessageManager(val context: Context) {
     }
 
     private fun manageData(jsonObject: JSONObject) {
-        if (jsonObject.has("data")) {
-            Log.d(TAG, "campaign ${jsonObject}")
+        val data = jsonObject.optJSONObject("data") ?: return
 
-            val data = jsonObject.optJSONObject("data")
+        Log.d(TAG, "campaign $jsonObject")
 
-            if (data != null && data.has("interactivity")) {
-                Log.d(TAG, "interactivity received !!!")
-                mPref.putString(PREF_DEVICE_INTERACTIVITY, data.toString())
-            } else {
-                Log.d(TAG, "No interactivity data found.")
-                mPref.putString(PREF_DEVICE_PLAYLIST, jsonObject.toString())
-                sendBroadCast()
-            }
+        if (data.has("interactivity")) {
+            Log.d(TAG, "interactivity received !!!")
+            mPref.putString(PREF_DEVICE_INTERACTIVITY, data.toString())
+            return
         }
 
+        // SGX-052: only a real campaign push may overwrite the cached playlist.
+        //
+        // `data` is not unique to playlists — action_setup_player carries a `data` object too
+        // (the player record). This branch used to accept any such payload, so every
+        // setup_player (published on connect and on any settings change from the CMS) wrote
+        // itself into PREF_DEVICE_PLAYLIST, destroying the cached playlist. startSignage()
+        // then handed that blob to CampaignCycler.parse(), which logged
+        // "Unknown playback type: action_setup_player", left mCampaigns empty, and the player
+        // sat on NoContentScreen until the CMS happened to re-push — on every restart.
+        //
+        // playerCampaigns is what CampaignCycler.parseCampaign() actually consumes, so gate on
+        // it: an empty array still counts (the CMS clearing all campaigns is a real update).
+        if (!data.has("playerCampaigns")) {
+            Log.i(
+                TAG,
+                "ignoring non-playlist payload (action=${jsonObject.optString("action")}); " +
+                        "cached playlist left intact"
+            )
+            return
+        }
+
+        Log.d(TAG, "No interactivity data found.")
+        val payload = jsonObject.toString()
+        mPref.putString(PREF_DEVICE_PLAYLIST, payload)
+        // SGX-050: stamp "content change at" only when the playlist really differs.
+        // The CMS re-pushes the same playlist on unrelated events, so stamping every
+        // arrival would turn the CMS column into "last push received at".
+        playerStateStore.onPlaylistReceived(payload)
+        sendBroadCast()
     }
 
     private fun sendBroadCast() {
@@ -88,12 +114,27 @@ class MqttMessageManager(val context: Context) {
 
     private fun execute(command: String) {
         CoroutineScope(Dispatchers.IO).launch {
-            val status = RootUtil.requestRoot()
-            if (status) {
-                ShellExecutor.execute(command)
-            } else {
+            // Nothing in here may throw: this coroutine has no exception handler, so an
+            // escaping exception kills the whole player process. That is exactly what used
+            // to happen on every remote click while the accessibility service was not
+            // connected — getInstance() returned null and handleEvent()'s non-null parameter
+            // check threw NPE, taking the app down (seen on Fire TV, where the service is
+            // unbound after any force-stop until App.onCreate re-arms it).
+            try {
+                val status = RootUtil.requestRoot()
+                if (status) {
+                    ShellExecutor.execute(command)
+                    return@launch
+                }
+
                 val service = GestureDispatchService.getInstance()
+                if (service == null) {
+                    Log.w(TAG, "cannot run '$command': accessibility service not connected")
+                    return@launch
+                }
                 AccessibilityEvents.handleEvent(service, command)
+            } catch (e: Throwable) {
+                Log.e(TAG, "failed to execute '$command'", e)
             }
         }
     }

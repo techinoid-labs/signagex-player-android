@@ -450,12 +450,19 @@ object PlayerSettings {
         return paths.any { File(it).exists() }
     }
 
+    @Suppress("DEPRECATION")
     private fun isEthernetConnected(context: Context): Boolean {
         val connectivityManager =
             context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val networkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-        return networkCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        // getActiveNetwork()/getNetworkCapabilities() require API 23 (Android 6). Guard
+        // so this doesn't throw NoSuchMethodError on API 22 (Android 5.1).
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val activeNetwork = connectivityManager.activeNetwork ?: return false
+            val networkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
+            networkCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        } else {
+            connectivityManager.activeNetworkInfo?.type == ConnectivityManager.TYPE_ETHERNET
+        }
     }
 
     private fun resetEthernet() {

@@ -33,7 +33,12 @@ class CampaignCycler {
 
     private var playbackType = EPlaylist.publish_playlist.name
 
-    fun parse(rawJson: String) {
+    /**
+     * SGX-052: returns whether [rawJson] was actually consumed as a campaign playlist.
+     * A `false` here means [mCampaigns] is untouched — the caller must not read the result
+     * as "the CMS sent an empty playlist", and should discard the blob it passed in.
+     */
+    fun parse(rawJson: String): Boolean {
         try {
             val jsonObject = JSONObject(rawJson)
             Log.d(TAG, "Raw JSON: $rawJson")
@@ -45,13 +50,17 @@ class CampaignCycler {
             }
 
             when (playbackType) {
-                publish_campaign.name -> parseCampaign(jsonObject)
+                publish_campaign.name -> {
+                    parseCampaign(jsonObject)
+                    return true
+                }
                 else -> Log.e(TAG, "Unknown playback type: $playbackType")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing playlist response: ${e.message}")
             e.printStackTrace()
         }
+        return false
     }
 
     private val MEDIA_TYPE_CONTENT = "content"
@@ -67,18 +76,36 @@ class CampaignCycler {
         val activeCampaigns = campaignResponse.data.playerCampaigns
             .filter { !it.is_paused }
 
-        activeCampaigns.forEach { campaign ->
-            campaign.zones.forEach { zone ->
-                zone.mediaItems.forEach { mediaItem ->
-                    if (mediaItem.mediaType == MEDIA_TYPE_CONTENT) {
-                        mediaItem.mediaType = getMediaTypeFromUrl(mediaItem.mediaUrl)
-                    }
-                }
-            }
-        }
+        activeCampaigns.forEach { campaign -> normalizeMediaTypes(campaign.zones) }
 
         mCampaigns.addAll(activeCampaigns)
 
+    }
+
+    /**
+     * SGX-051: Rewrites the generic `"content"` media type into a concrete one the renderer
+     * understands, for EVERY zone — nested campaigns included.
+     *
+     * This used to iterate only `campaign.zones[].mediaItems`, one level deep. A zone holding
+     * a nested campaign (the CMS lets you drop a Campaign straight into a zone) therefore kept
+     * `mediaType = "content"` on all of its sub-zone media. FragmentFactory.create() has no
+     * branch for `"content"`, so it returned null, ZoneFragment.loadFragment() dropped that
+     * null silently, and the zone rendered nothing — a black rectangle where the CMS preview
+     * showed content. The media files themselves were on disk the whole time:
+     * DownloadHelper.filterZones() already recursed into nested zones, so only this side of
+     * the pipeline was one level short.
+     */
+    private fun normalizeMediaTypes(zones: List<CampaignZone>) {
+        for (zone in zones) {
+            for (mediaItem in zone.mediaItems) {
+                if (mediaItem.mediaType == MEDIA_TYPE_CONTENT) {
+                    mediaItem.mediaType = getMediaTypeFromUrl(mediaItem.mediaUrl)
+                }
+                // Recurse regardless of this item's own type: a nested campaign is not
+                // required to be tagged NESTED_CAMPAIGN to carry zones.
+                mediaItem.zones?.takeIf { it.isNotEmpty() }?.let { normalizeMediaTypes(it) }
+            }
+        }
     }
 
     fun handleInteractivity(rawJson: String, interactivityId: String) {

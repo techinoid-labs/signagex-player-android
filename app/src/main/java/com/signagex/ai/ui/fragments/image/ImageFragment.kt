@@ -39,6 +39,35 @@ class ImageFragment : BaseFragment() {
         return view
     }
 
+    /**
+     * SGX-056: how an image fills its zone when the CMS did not choose a ratio.
+     *
+     * The default is FIT_XY — stretch to the zone box — because that is exactly what the CMS
+     * preview does, and the preview is the picture the designer approved. In
+     * signageX-frontend, `RegionPreviewPlayer.tsx` renders EVERY media item as
+     * `<img className="w-full h-full object-fill">` (and the same for video), i.e.
+     * `object-fit: fill`, independent X/Y scaling, unconditionally — it never reads
+     * `settings.ratio` at all.
+     *
+     * The two earlier defaults both disagreed with that picture. FIT_CENTER (pre-SGX-053) put
+     * every nested image in a letterbox. CENTER_CROP (SGX-053) filled the zone but silently
+     * cut the artwork: in the nested test campaign the zone boxes come out very tall and
+     * narrow (238x1080 px for a 635x720 design zone), so a crop showed a zoomed vertical
+     * slice of each letter instead of the letter.
+     *
+     * An explicit ratio chosen in the CMS still wins — this only decides the unset case.
+     */
+    private fun scaleTypeFor(ratio: String?): ImageView.ScaleType = when (ratio) {
+        "keep_aspect_ratio_without_resizing", "fit_to_screen",
+        "fit_region_height", "fit_region_width",
+        -> ImageView.ScaleType.FIT_CENTER
+
+        "fill_region", "crop_to_fill_region", "zoom_to_fill" -> ImageView.ScaleType.CENTER_CROP
+
+        // "stretch_to_fill_region", "stretch_to_fit", and everything unset
+        else -> ImageView.ScaleType.FIT_XY
+    }
+
     private fun loadImage() {
         media?.let { mediaData ->
             if (mediaData.mediaType == FragmentFactory.STICKER) {
@@ -76,7 +105,7 @@ class ImageFragment : BaseFragment() {
                 imageView.scaleType = ImageView.ScaleType.FIT_CENTER
 
             } else {
-                imageView.scaleType = ImageView.ScaleType.FIT_CENTER
+                imageView.scaleType = scaleTypeFor(mediaData.settings?.ratio)
 
                 val url = getFilePath(mediaData.mediaUrl, requireActivity())
                 Glide.with(this).load(url).into(imageView)

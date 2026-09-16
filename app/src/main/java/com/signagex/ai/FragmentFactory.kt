@@ -31,14 +31,33 @@ object FragmentFactory {
     val URL = "text/html"
 
 
+    // SGX-051: ZoneFragment.handleNestedZones already treats these as video when it decides
+    // whether a zone needs a decoder. They were missing here, so a media item the server
+    // tagged "video/mov" or "video/mkv" fell through to null and rendered as a black zone.
+    private const val VIDEO_MOV = "video/mov"
+    private const val VIDEO_MKV = "video/mkv"
+    private const val VIDEO_WEBM = "video/webm"
+    private const val VIDEO_AVI = "video/avi"
+
     fun create(media: MediaItem): BaseFragment? {
         val fragment: BaseFragment = when (media.mediaType) {
-            VIDEO, VIDEO_MP4 -> ExoPlayerFragment()
+            VIDEO, VIDEO_MP4, VIDEO_MOV, VIDEO_MKV, VIDEO_WEBM, VIDEO_AVI -> ExoPlayerFragment()
             IMAGE, IMAGE_SVG, IMAGE_PNG, IMAGE_JPG, IMAGE_JPEG, IMAGE_WEBP, STICKER -> ImageFragment()
             URL, WEB_APP_INSTANCE -> WebViewFragment()
             TEXT -> TextFragment()
             COMPOSITION -> CompositionRenderFragment()
-            else -> return null
+            else -> {
+                // SGX-051: never fail silently here. Returning a bare null is what made the
+                // nested-campaign bug invisible — the zone just went black with nothing in
+                // logcat to explain it. An unrenderable media type is a payload problem and
+                // has to be visible as one.
+                Log.e(
+                    "FragmentFactory",
+                    "No renderer for mediaType='${media.mediaType}' (id=${media.id}, " +
+                        "url=${media.mediaUrl}) — zone will stay empty",
+                )
+                return null
+            }
         }
 
         val bundle = Bundle()

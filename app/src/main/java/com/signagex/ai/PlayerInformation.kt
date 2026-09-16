@@ -6,8 +6,11 @@ import android.os.Build
 import com.signagex.ai.data.model.BatteryInfo
 import com.signagex.ai.data.model.CpuInfo
 import com.signagex.ai.data.model.DeviceResolution
+import com.signagex.ai.data.model.LocationFix
 import com.signagex.ai.data.model.MemoryInfo
 import com.signagex.ai.data.model.StorageInfo
+import com.signagex.ai.data.state.PlayerStateKeys
+import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.info.BatteryInfoCollector
 import com.signagex.ai.info.CameraInfoCollector
 import com.signagex.ai.info.CpuInfoCollector
@@ -19,6 +22,7 @@ import com.signagex.ai.info.NetworkInfoCollector
 import com.signagex.ai.info.StorageInfoCollector
 import com.signagex.ai.info.TimeInfoCollector
 import com.signagex.ai.info.VersionInfoCollector
+import com.signagex.ai.utils.TimeFormats
 import org.json.JSONObject
 import java.util.Date
 
@@ -35,6 +39,7 @@ class PlayerInformation(private val context: Context) {
     private val batteryCollector = BatteryInfoCollector(context)
     private val hardwareCollector = HardwareInfoCollector(context)
     private val cameraCollector = CameraInfoCollector(context)
+    private val playerStateStore = PlayerStateStore(context)
 
     fun getAndroidVersion(): String = versionCollector.getAndroidVersion()
 
@@ -64,7 +69,13 @@ class PlayerInformation(private val context: Context) {
 
     fun mac(): String = networkCollector.mac()
 
-    fun getLocation(callback: (Double?, Double?) -> Unit) = locationCollector.getLocation(callback)
+    /** The resolved position, with source and accuracy. Null when nothing is available. */
+    fun getLocationFix(): LocationFix? = locationCollector.resolve()
+
+    fun getLocation(callback: (Double?, Double?) -> Unit) {
+        val fix = locationCollector.resolve()
+        callback(fix?.latitude, fix?.longitude)
+    }
 
     fun getCpuInformation(): CpuInfo = cpuCollector.getCpuInformation()
 
@@ -98,18 +109,11 @@ class PlayerInformation(private val context: Context) {
         val timeZone = getTimeZone()
         val lastIpAddress = getLastIPAddress()
 
-        // SGX-005: Properly await async location callback instead of using hardcoded coordinates.
-        // Uses a CountDownLatch to block until the callback fires (or 5s timeout as safety net).
-        var latitude: Double? = null
-        var longitude: Double? = null
-        val latch = java.util.concurrent.CountDownLatch(1)
-        getLocation { lat, long ->
-            latitude = lat
-            longitude = long
-            latch.countDown()
-        }
-        // Wait up to 5 seconds for the location callback; if it doesn't fire, lat/lng stay null
-        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        // SGX-050: Location is now resolved synchronously from last-known fixes, so the
+        // CountDownLatch that used to guard the async Play Services callback is gone. That
+        // latch always timed out in production anyway — the callback fired immediately with
+        // (null, null) because the collector rejected the Service context.
+        val locationFix = locationCollector.resolve()
 
         val cpuInfo = getCpuInformation()
         val memoryInfo = getMemoryInfo()
@@ -128,22 +132,29 @@ class PlayerInformation(private val context: Context) {
             }
         }
 
+        val now = System.currentTimeMillis()
+
         return JSONObject().apply {
-            put("action", "player_details")
+            put("action", PlayerStateKeys.ACTION_PLAYER_DETAILS)
             put("mac_address", macAddressList)
             put("sender", "android")
             put("android_version", androidVersion)
             put("webview_version", webViewVersion)
-            put("last_seen", Date(System.currentTimeMillis()))
+            // Legacy key, left exactly as it was: org.json stringifies the Date via
+            // toString(), so this carries a locale-dependent "Thu Aug 27 16:19:46 GMT+05:00
+            // 2026". Changing it could break a backend that already parses that shape, so
+            // last_seen_at below carries the same instant in ISO-8601 UTC instead.
+            put("last_seen", Date(now))
+            put(PlayerStateKeys.LAST_SEEN_AT, TimeFormats.iso(now))
             put("device_model", deviceModel)
             put("network_name", networkName)
             put("system_version", systemVersion)
             put("player_version", playerVersion)
             put("time_zone", timeZone)
             put("last_ip_address", lastIpAddress)
-            // Null when location is unavailable or permission is denied
-            if (latitude != null) put("latitude", latitude) else put("latitude", JSONObject.NULL)
-            if (longitude != null) put("longitude", longitude) else put("longitude", JSONObject.NULL)
+            // Flat coordinates kept for the existing CMS consumer. Null when no fix is
+            // resolvable — which, before SGX-050, was every device.
+            putLocation(this, locationFix)
             put("cpu_information", JSONObject().apply {
                 put("cpu_architecture", cpuInfo.architecture)
                 put("processor", cpuInfo.processor)
@@ -172,8 +183,52 @@ class PlayerInformation(private val context: Context) {
                 put("density", deviceResolution.densityDpi)
             })
             put("camera_details", cameraDetails.toString())
+            // SGX-050: content lifecycle timestamps. Merged into the connect-time snapshot
+            // (not only pushed on change) so a backend restart or a dropped retained message
+            // cannot leave the CMS columns blank until the next content change.
+            mergeContentState(this)
         }
     }
+
+    /**
+     * Copies the persisted content-state fields into [target].
+     *
+     * Shared by the `player_details` snapshot and the `player_state` change event so the
+     * two can never disagree about the shape of these fields.
+     */
+    fun mergeContentState(target: JSONObject): JSONObject {
+        val state = playerStateStore.toJson()
+        for (key in state.keys()) target.put(key, state.get(key))
+        return target
+    }
+
+    /**
+     * Writes the position as two flat numbers, under the keys the CMS already reads.
+     *
+     * Explicit JSON nulls rather than omitted keys: the CMS needs to tell "this player cannot
+     * locate itself" apart from "this build does not report location".
+     */
+    private fun putLocation(target: JSONObject, fix: LocationFix?): JSONObject = target.apply {
+        put(PlayerStateKeys.LATITUDE, fix?.latitude ?: JSONObject.NULL)
+        put(PlayerStateKeys.LONGITUDE, fix?.longitude ?: JSONObject.NULL)
+    }
+
+    /**
+     * The lightweight change event: just enough for the CMS to update the content columns.
+     *
+     * Location is included because it is resolved from cache here — no network, no blocking —
+     * and it is the field most likely to arrive late on a GPS-less box.
+     */
+    fun collectPlayerState(): JSONObject = JSONObject().apply {
+        put("action", PlayerStateKeys.ACTION_PLAYER_STATE)
+        put("sender", "android")
+        put(PlayerStateKeys.LAST_SEEN_AT, TimeFormats.nowIso())
+        putLocation(this, locationCollector.resolve())
+        mergeContentState(this)
+    }
+
+    /** Blocking IP-geolocation refresh. IO dispatcher only — see [LocationInfoCollector]. */
+    fun refreshIpGeolocation() = locationCollector.refreshIpGeolocation()
 
     @Deprecated("Use getAndroidVersion() instead", ReplaceWith("getAndroidVersion()"))
     fun getPlayerVersionInfo(): String = getAndroidVersion()

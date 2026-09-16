@@ -1,22 +1,29 @@
 package com.signagex.ai.data.service
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.NotificationManager.IMPORTANCE_DEFAULT
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
+import android.text.TextUtils
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationCompat.Builder
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.signagex.ai.PlayerInformation
 import com.signagex.ai.R
 import com.signagex.ai.ResourceUsageCollector
@@ -31,6 +38,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_C
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
 import com.signagex.ai.data.screencapture.ScreenCaptureManager
+import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED_DELETE_PLAYER
@@ -83,11 +91,19 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     private lateinit var screenCaptureManager: ScreenCaptureManager
     private lateinit var mqttMessageManager: MqttMessageManager
+    private lateinit var playerStateStore: PlayerStateStore
+    private var playerStateReceiver: BroadcastReceiver? = null
 
     private var mediaProjectionApi: MediaProjectionApi? = null
 
     private var result_code: Int = -1
     private lateinit var data: Intent
+
+    // SGX-FTV: the consent token handed over by PlayerActivity can build exactly ONE
+    // MediaProjection. Once used (or once the projection has been stopped) a fresh token
+    // has to be requested before remote view can start again.
+    private var projectionTokenUsed = false
+    private var remoteViewJob: Job? = null
 
     private val messagePublisher = MutableSharedFlow<Bitmap>(
         replay = 0, // Similar to PublishSubject with no replay
@@ -104,24 +120,92 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         var mediaProjectionApiPermissions = false
 
+        /**
+         * SGX-FTV: LocalBroadcast asking PlayerActivity for a fresh MediaProjection
+         * consent token. A Service cannot call startActivityForResult() itself, and the
+         * token is single-use, so every start_remote_view without a usable token goes
+         * through the activity.
+         */
+        const val ACTION_REQUEST_PROJECTION = "com.signagex.ai.action.REQUEST_PROJECTION"
+
+        /**
+         * SGX-057: how often the player re-asks `POST player/connection`.
+         *
+         * The backend treats this poll as the entire stop/resume mechanism — there is no push
+         * on restore — so this interval IS the recovery latency a screen has after an admin
+         * restores its licence. One minute keeps that human-scale without being heavier than
+         * the telemetry the player already publishes over MQTT on a similar cadence. It is a
+         * single constant on purpose: the backend team may ask for a different cadence.
+         */
+        private const val CONNECTION_POLL_INTERVAL_MS = 60_000L
+
+        /** Ceiling for the failure backoff, so a long outage still retries every minute. */
+        private const val CONNECTION_POLL_MAX_BACKOFF_MS = 40_000L
+
         fun isRunning(): Boolean = running.get()
 
         fun isAccessibilityServiceEnabled(
             context: Context,
         ): Boolean {
-            val serviceName = GestureDispatchService::class.java
+            val expected = ComponentName(context.packageName, GestureDispatchService::class.java.name)
+
+            // Primary check: read the persisted Settings.Secure list. This is the
+            // source of truth and stays reliable on custom AOSP / OEM ROMs (e.g. the
+            // RK3588 players) where getEnabledAccessibilityServiceList() can return a
+            // stale or empty list right after the user toggles the service on.
+            val enabledSetting = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            )
+            if (!enabledSetting.isNullOrEmpty()) {
+                val splitter = TextUtils.SimpleStringSplitter(':')
+                splitter.setString(enabledSetting)
+                for (entry in splitter) {
+                    // unflattenFromString expands the short ".Class" form to a fully
+                    // qualified name, so both storage formats are matched correctly.
+                    val component = ComponentName.unflattenFromString(entry)
+                    if (component != null &&
+                        component.packageName == expected.packageName &&
+                        component.className == expected.className
+                    ) {
+                        return true
+                    }
+                }
+            }
+
+            // Fallback: AccessibilityManager query, for the rare ROM where the
+            // Settings.Secure value is unavailable.
             val am = context.getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
             val enabledServices =
                 am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
             for (enabledService in enabledServices) {
                 val enabledServiceInfo = enabledService.resolveInfo.serviceInfo
-                if (enabledServiceInfo.packageName.equals(context.packageName) && enabledServiceInfo.name == serviceName.name) return true
+                if (enabledServiceInfo.packageName == expected.packageName &&
+                    enabledServiceInfo.name == expected.className
+                ) {
+                    return true
+                }
             }
             return false
         }
     }
 
     private val asyncScope = CoroutineScope(IO + Job())
+
+    /** SGX-057: the `player/connection` poll loop. Cancelled in onDestroy. */
+    private var connectionPollJob: Job? = null
+
+    /**
+     * The player code the MQTT session was built for. Guards against a second
+     * MqttAndroidClient: the poll sees the same code on every tick, and connecting again
+     * would leave two clients subscribed to one topic, each handling every message.
+     */
+    @Volatile
+    private var mqttSessionCode: String? = null
+
+    /** Last [behaviourSignature] acted on. Null until the first response arrives. */
+    @Volatile
+    private var lastBehaviourSignature: String? = null
 
 
     override fun onCreate() {
@@ -132,9 +216,53 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         mqttMessageManager = MqttMessageManager(this)
         playerInformation = PlayerInformation(this)
         resourceUsageCollector = ResourceUsageCollector(this)
+        playerStateStore = PlayerStateStore(this)
 
         screenCaptureManager = ScreenCaptureManager(this)
+        registerPlayerStateReceiver()
         createSession()
+    }
+
+    /**
+     * SGX-050: publishes `player_state` when the content timestamps change.
+     *
+     * PlayerStateStore fires a LocalBroadcast rather than publishing directly — the writers
+     * are a Fragment and the MQTT message parser, neither of which has a connected client or
+     * the player topic. This service has both, so all state publishing funnels through here.
+     */
+    private fun registerPlayerStateReceiver() {
+        playerStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                publishPlayerState()
+            }
+        }
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+            playerStateReceiver!!,
+            IntentFilter(PlayerStateStore.ACTION_PLAYER_STATE_CHANGED),
+        )
+    }
+
+    private fun publishPlayerState() {
+        val topic = mPref.getString(PREF_DEVICE_CODE)
+        if (topic.isNullOrEmpty()) {
+            // Normal during first-boot pairing: the state is already persisted and will ride
+            // along in the player_details snapshot once a topic exists.
+            Log.i(TAG, "No player topic yet — player_state will follow with player_details")
+            return
+        }
+
+        // LocalBroadcast delivers on the main thread, and building the payload reads
+        // SharedPreferences and does a LocationManager binder call. Neither is slow, but
+        // neither belongs on the UI thread of a player rendering video.
+        asyncScope.launch {
+            try {
+                val payload = playerInformation.collectPlayerState().toString()
+                Log.i(TAG, "publishPlayerState: $payload")
+                mqttClientHelper.publish(topic, payload)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to publish player_state", e)
+            }
+        }
     }
 
     val accountReceiver = object : AccountRemovedBroadcaster.AccountReceiver {
@@ -168,6 +296,13 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                     Log.d(TAG, "data received")
                     result_code = it.getIntExtra("result_code", -1)
                     data = intent.getParcelableExtra("data")!!
+                    projectionTokenUsed = false
+
+                    // SGX-FTV: consent was requested *because* the dashboard asked for
+                    // remote view — start streaming as soon as the fresh token lands.
+                    if (it.getBooleanExtra("start_remote_view", false)) {
+                        Handler(Looper.getMainLooper()).post { startMediaProjection() }
+                    }
                 }
             }
         }
@@ -180,6 +315,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     override fun onDestroy() {
         super.onDestroy()
         running.set(false)
+        connectionPollJob?.cancel()
+        connectionPollJob = null
         try {
             stopLogSendingTimerCoroutine()
             mediaProjectionApi?.stop()
@@ -190,6 +327,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             resourceUsageCollector?.cleanup()
         } catch (e: Exception) {
             Log.i(TAG, "Error cleaning up resource collector: ${e.message}", e)
+        }
+        try {
+            playerStateReceiver?.let {
+                LocalBroadcastManager.getInstance(this).unregisterReceiver(it)
+            }
+            playerStateReceiver = null
+        } catch (e: Exception) {
+            Log.i(TAG, "Error unregistering player state receiver: ${e.message}", e)
         }
     }
 
@@ -251,14 +396,29 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private fun stopRemoteView() {
         asyncScope.launch {
             val status = RootUtil.requestRoot()
-            if (status) screenCaptureManager.stop()
-            else withContext(Dispatchers.Main) { mediaProjectionApi?.stop() }
+            if (status) {
+                screenCaptureManager.stop()
+            } else withContext(Dispatchers.Main) {
+                remoteViewJob?.cancel()
+                remoteViewJob = null
+                mediaProjectionApi?.stop()
+                mediaProjectionApi = null
+                // Stopping a projection invalidates its token, so the next
+                // start_remote_view must ask PlayerActivity for a new one.
+                projectionTokenUsed = true
+                mediaProjectionApiPermissions = false
+            }
         }
     }
 
     private fun subscribeToPlayerCodeTopic(topic: String) {
         mPref.putString(PREF_DEVICE_CODE, topic)
         mqttClientHelper.subscribe(topic, onSuccess = {
+            // SGX-050: refresh the IP-derived location fallback off the publish path. The
+            // lookup is a blocking HTTP call, and a stale-but-cached fix already went out
+            // with the snapshot below; a fresh one is published as player_state when it
+            // differs from what the CMS last saw.
+            refreshLocationFallback(topic)
             publishPlayerInformation(topic)
             // SGX-026: Start periodic tasks HERE — only after we have a confirmed valid player code.
             // This is the guaranteed post-session-creation point, avoiding the race with onStartCommand().
@@ -267,6 +427,26 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }, onFailed = {
             Log.d(TAG, "Failed to subscribe to topic: $topic")
         })
+    }
+
+    /**
+     * SGX-050: resolves the IP-based location fallback in the background.
+     *
+     * Only publishes when the resolver actually produced a fix — on a device with a real
+     * GPS/network fix, or with the lookup disabled, this is a no-op and the snapshot's
+     * location stands.
+     */
+    private fun refreshLocationFallback(topic: String) {
+        asyncScope.launch {
+            try {
+                val fix = playerInformation.refreshIpGeolocation() ?: return@launch
+                Log.i(TAG, "Location fallback refreshed (${fix.source})")
+                val payload = playerInformation.collectPlayerState().toString()
+                mqttClientHelper.publish(topic, payload)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to refresh location fallback", e)
+            }
+        }
     }
 
     private fun publishPlayerInformation(topic: String) {
@@ -279,12 +459,18 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         })
     }
 
+    /**
+     * SGX-FTV: remote view now runs on Fire TV as well.
+     *
+     * The old code bailed out on every Amazon device. Fire OS 7 (Android 9) *does* ship
+     * SystemUI's MediaProjectionPermissionActivity, so MediaProjection itself works — what
+     * a Fire TV Stick lacks is a touchscreen to confirm the consent dialog, and root for
+     * the `screencap` path. The dialog is handled with no user interaction by either:
+     *   - the PROJECT_MEDIA app-op pre-granted over ADB (SystemUI returns RESULT_OK and
+     *     never draws the dialog), or
+     *   - GestureDispatchService clicking "Start now" for us.
+     */
     private fun startRemoveView() {
-        if (Utils.isFireTVDevice(this)){
-            Log.w(TAG, "fireStick does not support remoteView....!!")
-            return
-        }
-
         asyncScope.launch {
             val status = RootUtil.requestRoot()
             if (status) {
@@ -296,26 +482,66 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                         topic?.let { mqttClientHelper.publishScreenshot(topic, base64) }
                     }
                 })
-            } else {
+            } else if (::data.isInitialized && result_code == Activity.RESULT_OK && !projectionTokenUsed) {
                 try {
                     Handler(Looper.getMainLooper()).post { startMediaProjection() }
                 } catch (e: Exception) {
                     Log.e(TAG, "startRemoveView: ", e)
                 }
+            } else {
+                // First run, or the previous projection was stopped: no usable token left.
+                if (!Utils.isProjectMediaPreGranted(this@MqttClientService) &&
+                    !isAccessibilityServiceEnabled(this@MqttClientService)
+                ) {
+                    // Nothing on this device can confirm the consent dialog for us. Ask
+                    // anyway (someone with the TV remote can press "Start now" once, which
+                    // also sets the app-op for good) but tell the CMS what is happening —
+                    // PlayerActivity dismisses the dialog if nobody acts.
+                    logManager.addLog(
+                        "player_logs",
+                        "Remote view: screen-capture consent needs confirmation on the player " +
+                                "screen (press Start now on the TV), or provision the device over " +
+                                "ADB: pm grant $packageName android.permission.WRITE_SECURE_SETTINGS",
+                        com.signagex.ai.utils.LogLevel.WARNING,
+                        "",
+                    )
+                }
+                Log.i(TAG, "remote view: requesting a fresh screen-capture token")
+                LocalBroadcastManager.getInstance(this@MqttClientService)
+                    .sendBroadcast(Intent(ACTION_REQUEST_PROJECTION))
             }
         }
 
     }
 
     private fun startMediaProjection() {
-        mediaProjectionApiPermissions = true
+        if (!::data.isInitialized || result_code != Activity.RESULT_OK) {
+            Log.w(TAG, "startMediaProjection: no screen-capture token available")
+            return
+        }
 
-        mediaProjectionApi = MediaProjectionApi(this, data, result_code)
-        mediaProjectionApi?.start()
+        try {
+            // Never stack two projections (or two collectors) on top of each other.
+            remoteViewJob?.cancel()
+            remoteViewJob = null
+            mediaProjectionApi?.stop()
 
-        mediaProjectionApi?.setNewScreenListener(this)
+            mediaProjectionApi = MediaProjectionApi(this, data, result_code)
+            mediaProjectionApi?.setNewScreenListener(this)
+            mediaProjectionApi?.start()
 
-        asyncScope.launch {
+            projectionTokenUsed = true
+            mediaProjectionApiPermissions = true
+            Log.i(TAG, "remote view: media projection started")
+        } catch (e: Throwable) {
+            Log.e(TAG, "startMediaProjection failed", e)
+            mediaProjectionApi = null
+            mediaProjectionApiPermissions = false
+            projectionTokenUsed = true
+            return
+        }
+
+        remoteViewJob = asyncScope.launch {
             getBitmapFlow().collect { bitmap ->
                 Log.i(TAG, "bitmap received --- $bitmap")
                 val topic = mPref.getString(PREF_DEVICE_CODE)
@@ -334,8 +560,13 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             .sample(2 * 1000)
             .filter { bitmap ->
                 if (lastBitmap == null || !bitmap.sameAs(lastBitmap)) {
+                    // SGX-FTV: free the previous reference copy — a 1080p ARGB_8888 copy is
+                    // ~8 MB, and leaking one per frame is what pushed the 1 GB Fire TV Stick
+                    // into GC thrash / OOM.
+                    val previous = lastBitmap
                     lastBitmap =
                         bitmap.copy(bitmap.config!!, false) // Update lastBitmap with a copy
+                    previous?.recycle()
                     true
                 } else {
                     false
@@ -361,12 +592,20 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private fun deletePlayer() {
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
+        // SGX-050: the content timestamps describe a playlist this player no longer has;
+        // keeping them would make a freshly re-paired player look already synced.
+        playerStateStore.clear()
 
         sendBroadCastDeletePlayer()
 
         mqttClientHelper.unsubscribe(topic, onSuccess = {
             mqttClientHelper.disconnect(onDisconnected = {
                 Log.i(TAG, "client disconnected successfully")
+                // The MQTT session and the last-seen response belong to the player that was
+                // just deleted. Clearing them lets the restarted poll rebuild both instead of
+                // deciding nothing changed and skipping the re-registration.
+                mqttSessionCode = null
+                lastBehaviourSignature = null
                 createSession()
             }, onFailed = {
                 Log.i(TAG, "failed to disconnect client")
@@ -461,14 +700,17 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
 
     private fun sendLogToMqtt(topic: String, log: LogEntry) {
-        val logJson = """{
-        "action": "${log.action}",
-        "log": "${log.log}",
-        "name": "${log.name}",
-        "type": "${log.type}",
-        "date_time": "${log.date_time}",
-        "sender": "android"
-    }""".trimIndent()
+        // Built with JSONObject, NOT string interpolation: a log line containing a double
+        // quote, a backslash or a newline (exception text, campaign names, ADB hints) used to
+        // produce malformed JSON that the CMS could not parse — the log was silently lost.
+        val logJson = JSONObject().apply {
+            put("action", log.action)
+            put("log", log.log)
+            put("name", log.name)
+            put("type", log.type.toString())
+            put("date_time", log.date_time)
+            put("sender", "android")
+        }.toString()
 
         try {
             mqttClientHelper.publish(topic, logJson)
@@ -477,19 +719,27 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    /**
+     * SGX-057: rebuilt for every poll, because the MAC list is what identifies this player to
+     * the backend and a box can change interfaces (Wi-Fi to Ethernet) while running.
+     *
+     * Two things changed when this went from a one-shot call to a once-a-minute one: it reuses
+     * the service's [playerInformation] instead of constructing a new one each time, and the
+     * MAC list is logged at DEBUG rather than INFO — printing the device's hardware addresses
+     * into logcat every single minute, forever, is noise nobody asked for.
+     */
     private fun createRequestBody(): RequestBody {
-        val jsonArray = PlayerInformation(this).getListOfMacAddresses()
+        val jsonArray = playerInformation.getListOfMacAddresses()
         val jsonString = jsonArray.toString()
 
-        Log.i(TAG, "mac-address: $jsonString")
-        Log.d("JSON", jsonArray.toString())
+        Log.d(TAG, "mac-address: $jsonString")
 
         return RequestBody.create(
             "application/json; charset=utf-8".toMediaType(), jsonString
         )
     }
 
-    private suspend fun sendPlayerInformationRequest(requestBody: RequestBody): Response<PlayerModel>? {
+    private suspend fun sendPlayerInformationRequest(requestBody: RequestBody): Response<JsonObject>? {
         return withContext(IO) {
             try {
                 if (isInternetAvailable(application)) {
@@ -505,34 +755,118 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    /**
+     * SGX-057: polls `POST player/connection` for the life of the service.
+     *
+     * It used to run once and `return@launch` on the first successful response, which made two
+     * documented behaviours impossible. A stop only ever reached a screen that happened to
+     * restart afterwards, and a screen that had stopped could never come back on its own —
+     * the backend's whole restore path is "the stop simply stops being sent and the next poll
+     * returns a paired response", and there was no next poll.
+     *
+     * The loop is deliberately boring about what it does with a response: see
+     * [applyConnectionResponse]. A poll that brings back what the player already knows must
+     * cost nothing visible on the glass.
+     */
     private fun createSession() {
-        asyncScope.launch {
-            var retries = 0
-            val maxRetries = 5
-            while (retries < maxRetries) {
-                val requestBody = createRequestBody()
-                val result = withContext(IO) { sendPlayerInformationRequest(requestBody) }
+        connectionPollJob?.cancel()
+        connectionPollJob = asyncScope.launch {
+            var consecutiveFailures = 0
 
-                result?.body()?.let {
-                    mPref.putString(PREF_DEVICE_DETAILS, Gson().toJson(it))
-                    sendBroadCast()
-                    it.player_code.let { code -> createMqttConnection(code) }
-                    Log.i(TAG, "API response received ...! ${result.raw().message}")
-                    Log.i(TAG, "postPlayerConnection Api response ${result.body()}")
-                    return@launch  // Success — exit retry loop
+            while (isActive) {
+                val rawResponse = withContext(IO) {
+                    sendPlayerInformationRequest(createRequestBody())?.body()?.toString()
                 }
 
-                Log.d(TAG, "postPlayerConnection Api response ${result?.body()}")
-                retries++
-                if (retries < maxRetries) {
-                    val delayMs = minOf(5000L * (1L shl (retries - 1)), 30000L)
-                    Log.w(TAG, "createSession failed, retrying ($retries/$maxRetries) in ${delayMs / 1000}s")
-                    delay(delayMs)
+                if (rawResponse == null) {
+                    // No network, a timeout, or a 5xx. Back off, but never give up: the
+                    // player must keep asking so it can be stopped and restored while
+                    // nobody is standing in front of it.
+                    consecutiveFailures++
+                    val backoff = minOf(
+                        5_000L shl (consecutiveFailures - 1).coerceAtMost(3),
+                        CONNECTION_POLL_MAX_BACKOFF_MS,
+                    )
+                    Log.w(
+                        TAG,
+                        "player/connection poll failed (#$consecutiveFailures) — " +
+                            "retrying in ${backoff / 1000}s",
+                    )
+                    delay(backoff)
+                    continue
                 }
+
+                if (consecutiveFailures > 0) {
+                    Log.i(TAG, "player/connection recovered after $consecutiveFailures failure(s)")
+                    consecutiveFailures = 0
+                }
+
+                applyConnectionResponse(rawResponse)
+                delay(CONNECTION_POLL_INTERVAL_MS)
             }
-            Log.e(TAG, "createSession: exhausted all $maxRetries retries")
         }
     }
+
+    /**
+     * Acts on one `player/connection` response — and, far more often, decides not to.
+     *
+     * Every minute this sees a response that says exactly what the last one said. Handing that
+     * to [sendBroadCast] would restart playback from the first campaign every single minute,
+     * because PlayerViewModel.startSignage() resets the playing-campaign pointer, re-registers
+     * every campaign with the scheduler and re-displays. So the broadcast is gated on
+     * [behaviourSignature]: only a response that changes what the player should DO is allowed
+     * to interrupt what it is doing.
+     */
+    private fun applyConnectionResponse(rawResponse: String) {
+        val player = try {
+            Gson().fromJson(rawResponse, PlayerModel::class.java)
+        } catch (e: Exception) {
+            // A malformed body must not poison the cached details or the UI — the next poll
+            // is a minute away and the player keeps playing meanwhile.
+            Log.e(TAG, "player/connection returned an unparseable body — ignoring this poll", e)
+            return
+        }
+
+        val code = player.player_code.orEmpty()
+        if (code.isNotEmpty() && code != mqttSessionCode) {
+            mqttSessionCode = code
+            createMqttConnection(code)
+        }
+
+        // The cached snapshot stays fresh even when nothing behavioural moved: the exit
+        // dialog renders organisation details straight out of it. A pref write notifies
+        // nobody, so this on its own never touches playback.
+        if (rawResponse != mPref.getString(PREF_DEVICE_DETAILS)) {
+            mPref.putString(PREF_DEVICE_DETAILS, rawResponse)
+        }
+
+        val signature = behaviourSignature(player)
+        if (signature == lastBehaviourSignature) {
+            Log.d(TAG, "player/connection unchanged — playback left alone")
+            return
+        }
+
+        Log.i(TAG, "player/connection changed: [$lastBehaviourSignature] -> [$signature]")
+        lastBehaviourSignature = signature
+        sendBroadCast()
+    }
+
+    /**
+     * The parts of a `player/connection` response that change what the player DOES.
+     *
+     * Everything else in the body — organisation details, the player record, anything the CMS
+     * adds later — is cached but must not be able to interrupt playback. `paired`, `action`
+     * and `reason` together decide which screen is on; `player_code` changing means a
+     * different device identity; `settings` carries volume, brightness and rotation, which
+     * have to be applied when they move.
+     */
+    private fun behaviourSignature(player: PlayerModel): String = listOf(
+        player.paired.toString(),
+        player.action.orEmpty(),
+        player.reason.orEmpty(),
+        player.player_code.orEmpty(),
+        player.settings?.toString().orEmpty(),
+    ).joinToString("|")
 
     private fun sendBroadCast() {
         val intent = Intent(MQTT_MESSAGE_RECEIVED)

@@ -1,5 +1,7 @@
 package com.signagex.ai.domain
 
+import com.google.gson.JsonObject
+import com.google.gson.annotations.SerializedName
 import java.io.Serializable
 
 
@@ -10,9 +12,41 @@ data class PlayerModel(
     val mac_addresses: String,
     val settings: Setting,
     val player_name: String,
-    val update_playlist: String
+    val update_playlist: String,
 
+    /**
+     * What `POST player/connection` told the player to do: `action_setup_player` (pair, or —
+     * when [paired] is true — resume) or `action_stop_player`.
+     *
+     * Branch on [paired] first, never on this alone: `action_setup_player` comes back BOTH for
+     * an unknown device that must show a pairing code AND for a healthy provisioned screen
+     * that should just carry on playing. The action only distinguishes "unknown device" from
+     * "deliberately stopped", which is exactly the case [reason] explains.
+     */
+    val action: String? = null,
 
+    /**
+     * Why the backend stopped this screen, present only with `action_stop_player`. See
+     * [com.signagex.ai.domain.StopReason] — an unrecognised value is a generic stop, never an
+     * error, because the backend adds new reasons without a coordinated player release.
+     */
+    val reason: String? = null,
+
+    /**
+     * Organisation block from `player/connection` (and from the MQTT `setup_player`
+     * message, which stores its raw payload under the same pref).
+     *
+     * Kept as a raw [JsonObject] on purpose: the CMS decides which organisation fields it
+     * sends, and Gson would silently drop every key not declared here. As a JsonObject the
+     * whole block survives both parsing and the toJson() round-trip into
+     * SharedPrefsHelper.PREF_DEVICE_DETAILS, so [com.signagex.ai.domain.OrganizationDetails]
+     * can render whatever arrived. `alternate` covers the spelling the API may use.
+     */
+    @SerializedName(
+        value = "organization",
+        alternate = ["organisation", "org", "organization_details", "organisation_details"],
+    )
+    val organization: JsonObject? = null,
 )
 
 data class Setting(

@@ -1,5 +1,15 @@
 import java.util.Properties
 
+// The local flavor points at the developer machine on the LAN. That IP changes with
+// DHCP, so it is read from local.properties (untracked) instead of being hardcoded.
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val localApiHost: String = localProperties.getProperty("local.api.host") ?: "192.168.100.91"
+val localApiPort: String = localProperties.getProperty("local.api.port") ?: "3001"
+val localMqttPort: String = localProperties.getProperty("local.mqtt.port") ?: "1883"
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,7 +24,7 @@ android {
 
     defaultConfig {
         applicationId = "com.signagex.ai"
-        minSdk = 23
+        minSdk = 22
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.1"
@@ -42,8 +52,8 @@ android {
 
         create("local") {
             dimension = "environment"
-            buildConfigField("String", "BASE_URL", "\"http://192.168.100.52:3001/v1/\"")
-            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
+            buildConfigField("String", "BASE_URL", "\"http://$localApiHost:$localApiPort/v1/\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"tcp://$localApiHost:$localMqttPort\"")
         }
     }
 
@@ -138,8 +148,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // ExoPlayer
-    implementation("androidx.media3:media3-exoplayer:1.9.1")
-    implementation("androidx.media3:media3-ui:1.9.1")
+    // Pinned to 1.8.1 (last line supporting minSdk 21 / Android 5.x).
+    // Media3 1.9.0+ raises minSdk to 23 and breaks Android 5 support.
+    implementation("androidx.media3:media3-exoplayer:1.8.1")
+    implementation("androidx.media3:media3-ui:1.8.1")
 
     // ViewModel and LiveData
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.3.1")

@@ -46,12 +46,37 @@ public class MediaProjectionApi extends ScreenProjection {
     private static final long SCREENSHOT_DELAY_MS = 30 * 1000L; // 2-second delay
     private Handler screenshotHandler;
 
+    // SGX-FTV: a mirrored VirtualDisplay fires onImageAvailable at the display refresh
+    // rate. Turning every one of those frames into a 1920x1080 ARGB_8888 bitmap is ~8 MB
+    // of allocation per frame, which OOMs a 1 GB Fire TV Stick within seconds — and the
+    // consumer only samples one frame every 2 s anyway. Drop frames at the source.
+    private static final long MIN_FRAME_INTERVAL_MS = 1000L;
+    private long mLastFrameAt = 0L;
+
     private class ImageAvailableListener implements ImageReader.OnImageAvailableListener {
         @Override
         public void onImageAvailable(ImageReader reader) {
-            Bitmap bitmap = null;
-            Bitmap croppedBitmap = null;
-            try (Image image = mImageReader.acquireLatestImage()) {
+            captureFrame(false);
+        }
+    }
+
+    /**
+     * Pulls the newest mirrored frame and hands it to the listener.
+     *
+     * @param force ignore the frame-interval throttle (used for the very first frame).
+     */
+    private void captureFrame(boolean force) {
+        if (mImageReader == null) return;
+
+        Bitmap bitmap = null;
+        Bitmap croppedBitmap = null;
+        try (Image image = mImageReader.acquireLatestImage()) {
+            final long now = System.currentTimeMillis();
+                if (!force && image != null && now - mLastFrameAt < MIN_FRAME_INTERVAL_MS) {
+                    return; // try-with-resources still closes the image
+                }
+                mLastFrameAt = now;
+
                 if (image != null) {
 
                     Image.Plane[] planes = image.getPlanes();
@@ -76,14 +101,12 @@ public class MediaProjectionApi extends ScreenProjection {
                         iScreenCapture.onScreenCaptured(bitmap);
                     }
 
-                    Log.d(TAG, "onImageAvailable: bitmap size " + bitmap.getWidth() + "x" + bitmap.getHeight());
+                    Log.d(TAG, "captureFrame: bitmap size " + bitmap.getWidth() + "x" + bitmap.getHeight());
 
                 }
 
-            } catch (Exception e) {
-                Log.e(TAG, "Error processing image", e);
-                e.printStackTrace();
-            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error processing image", e);
         }
     }
 
@@ -201,10 +224,24 @@ public class MediaProjectionApi extends ScreenProjection {
         );
 
         mImageReader.setOnImageAvailableListener(new ImageAvailableListener(), getHandler());
+
+        // SGX-FTV: a mirroring VirtualDisplay only pushes a frame when the screen content
+        // changes, and a signage screen can sit perfectly still for minutes (image campaign,
+        // pairing screen). Without this kick the dashboard stays blank until something moves,
+        // which reads as "remote view is broken". Pull the first frame ourselves — the frame
+        // produced while the display was being set up is already queued in the ImageReader.
+        Handler handler = getHandler();
+        if (handler != null) handler.postDelayed(() -> captureFrame(true), 500);
     }
 
     private static int getVirtualDisplayFlags() {
-        return DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
+        // Flags MUST be 0 for a MediaProjection screen-capture display.
+        // VIRTUAL_DISPLAY_FLAG_PUBLIC on a same-resolution display blacks out the
+        // physical screen on Android 5.x/6.x (the box reconfigures its single display
+        // controller), and VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY tells the display NOT
+        // to mirror the screen — both are wrong here. 0 gives a private mirror into the
+        // ImageReader without affecting the real display.
+        return 0;
     }
 
     public interface IScreenCapture {

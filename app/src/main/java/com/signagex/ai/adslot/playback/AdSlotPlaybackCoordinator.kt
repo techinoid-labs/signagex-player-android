@@ -28,17 +28,25 @@ class AdSlotPlaybackCoordinator @Inject constructor(
         val slot = media.ad_slot
         if (slot == null) {
             Log.w(TAG, "ad_slot media missing ad_slot payload: ${media.id}")
-            return AdSlotPlayDecision.Skipped
+            return AdSlotPlayDecision.Skipped(AdSlotSkipReason.MISSING_PAYLOAD)
         }
 
         if (!scheduleEvaluator.shouldPlay(slot)) {
-            return AdSlotPlayDecision.Skipped
+            return AdSlotPlayDecision.Skipped(AdSlotSkipReason.OUT_OF_SCHEDULE)
         }
 
+        // SGX-054: the ONLY reason a scheduled slot does not play. `skip_playback` is
+        // deliberately not consulted (see AdSlotScheduleEvaluator) — an empty slot is
+        // recognised by having no item to play, not by the server's advisory flag.
         val item = slot.items.orEmpty().minByOrNull { it.sort_order }
         if (item == null || item.mediaUrl.isNullOrBlank()) {
-            Log.w(TAG, "no playable item in slot ${slot.slot_timeline_id}")
-            return AdSlotPlayDecision.Skipped
+            Log.w(
+                TAG,
+                "slot ${slot.slot_timeline_id} has no playable item " +
+                    "(items=${slot.items.orEmpty().size}, skip_reason from server: " +
+                    "skip_playback=${slot.skip_playback}) — zone stays empty",
+            )
+            return AdSlotPlayDecision.Skipped(AdSlotSkipReason.NO_PLAYABLE_ITEM)
         }
 
         val resolvedType = media.content_media_type?.takeIf { it.isNotBlank() }

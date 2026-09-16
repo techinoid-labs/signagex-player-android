@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Local dev flavor: allow cleartext (HTTP) to the local API server -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">192.168.100.52</domain>
-        <domain includeSubdomains="true">commondatastorage.googleapis.com</domain>
-    </domain-config>
+    <!-- Local dev flavor: the API, MQTT and object storage all run on the developer
+         machine over plain HTTP/WS, and its LAN IP changes with DHCP, so cleartext
+         is permitted for every host rather than a pinned list. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

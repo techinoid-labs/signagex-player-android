@@ -1,12 +1,16 @@
 package com.signagex.ai.ui.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -14,15 +18,19 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.signagex.ai.R
 import com.signagex.ai.data.PlayerSettings
 import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.service.MqttClientService
+import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
@@ -33,6 +41,7 @@ import com.signagex.ai.ui.fragments.download.DownloadFragment
 import com.signagex.ai.ui.fragments.download.DownloadFragment.OnDownloadsCompleteListener
 import com.signagex.ai.ui.fragments.nocontent.NoContentFragment
 import com.signagex.ai.ui.fragments.paring.ParingFragment.Companion.newInstance
+import com.signagex.ai.ui.fragments.stopped.StoppedFragment
 import com.signagex.ai.ui.fragments.zone.CompositionFragment
 import com.signagex.ai.ui.fragments.zone.ZoneFragment
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ApplyRotation
@@ -41,9 +50,13 @@ import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DisplayMedia
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DownloadingScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.NoContentScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ShowParingScreen
+import com.signagex.ai.ui.player.PlayerViewModel.UIManager.StoppedScreen
+import com.signagex.ai.utils.LocationPermissionHelper
+import com.signagex.ai.utils.SecureSettingsHelper
 import com.signagex.ai.utils.TouchCircleView
 import com.signagex.ai.utils.Utils
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class PlayerActivity : AppCompatActivity() {
@@ -56,6 +69,9 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var interactivityHandler: InteractivityHandler
     private lateinit var sharedPrefsHelper: SharedPrefsHelper
 
+    /** Confirmation shown instead of closing the player outright. See [ExitConfirmationDialog]. */
+    private lateinit var exitConfirmationDialog: ExitConfirmationDialog
+
     private val TAG = "PlayerActivity"
 
     private val REQUEST_CODE_CAPTURE_PERMISSION = 1001
@@ -64,6 +80,21 @@ class PlayerActivity : AppCompatActivity() {
         /** Resolution threshold (px) at which the composition renderer is used instead of zone fragments.
          * Campaigns at exactly 625x625 use a different layout path (single CompositionFragment per zone). */
         private const val COMPOSITION_RESOLUTION_THRESHOLD = 625
+
+        /** SGX-FTV: shared across activity instances so one request = one consent dialog. */
+        private const val CONSENT_REQUEST_DEBOUNCE_MS = 5_000L
+
+        /** How long a screen-capture consent dialog may stay on a signage screen. */
+        private const val CONSENT_TIMEOUT_MS = 45_000L
+
+        /**
+         * SGX-050: how long the location permission dialog may cover the playlist. Shorter
+         * than the consent timeout — this prompt is optional, the player works without it.
+         */
+        private const val LOCATION_PERMISSION_TIMEOUT_MS = 30_000L
+
+        @Volatile
+        private var lastConsentRequestAt = 0L
     }
 
     private lateinit var mMainUI: ConstraintLayout
@@ -71,6 +102,17 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        // Keep the display awake (and turn it on) while the player is showing. Signage
+        // devices must not sleep — some boxes (e.g. this Android 5.1 unit) ship with an
+        // ultra-short screen_off_timeout, so without this the screen goes black a moment
+        // after the pairing/content screen appears. FLAG_TURN_SCREEN_ON also wakes the
+        // display if it was already asleep. The server's keep_screen_powered_on setting
+        // (applyScreenPowerMode) can still override KEEP_SCREEN_ON to NEVER later.
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
 
         frameLayout = findViewById(R.id.frameLayout)
         mMainUI = findViewById(R.id.constraintLayout)
@@ -81,14 +123,32 @@ class PlayerActivity : AppCompatActivity() {
         PlayerSettings.init(applicationContext, touchCircleView)
        if (!Utils.isFireTVDevice(this)) PlayerSettings.checkAndRequestWriteSettingsPermission(this)
 
+        acquireLocationPermission()
+
         sharedPrefsHelper = SharedPrefsHelper(this)
         interactivityHandler = InteractivityHandler(this, sharedPrefsHelper, touchCircleView)
+
+        // Back is one D-pad press away on every remote, and finishing the player takes the
+        // screen off air until somebody walks up to it. Confirm first, and show whose
+        // content is on the screen (the organisation from the CMS response) while asking.
+        exitConfirmationDialog = ExitConfirmationDialog(
+            activity = this,
+            prefs = sharedPrefsHelper,
+            onExitConfirmed = {
+                Log.i(TAG, "exit confirmed — closing the player")
+                finishAndRemoveTask()
+            },
+        )
+        onBackPressedDispatcher.addCallback(this) { exitConfirmationDialog.show() }
 
         playerViewModel = ViewModelProvider(this).get(PlayerViewModel::class.java)
 
         playerViewModel.uiObserver().observe(this) { uiState ->
             when (uiState) {
                 is ShowParingScreen -> displayFullScreenFragment(newInstance(uiState.message))
+                is StoppedScreen -> displayFullScreenFragment(
+                    StoppedFragment.newInstance(uiState.reason, uiState.playerCode)
+                )
                 is NoContentScreen -> displayFullScreenFragment(NoContentFragment())
                 is ConnectingScreen -> displayFullScreenFragment(ConnectingFragment())
                 is ApplyRotation -> handleRotation(uiState.rotation)
@@ -98,13 +158,67 @@ class PlayerActivity : AppCompatActivity() {
         }
 
 
+        // SGX-FTV: the service asks here whenever it needs a fresh screen-capture token —
+        // it cannot call startActivityForResult() itself.
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+            projectionRequestReceiver,
+            IntentFilter(MqttClientService.ACTION_REQUEST_PROJECTION),
+        )
+
         Handler(Looper.getMainLooper()).postDelayed(kotlinx.coroutines.Runnable {
-            if (MqttClientService.isAccessibilityServiceEnabled(this) &&
-                MqttClientService.isRunning()
-            ) {
+            // Only ask for consent when the dialog can be confirmed WITHOUT a human:
+            // either the PROJECT_MEDIA app-op is pre-granted (no dialog at all) or the
+            // accessibility service is live and can click "Start now". Otherwise the
+            // dialog would sit on top of the playlist forever — Fire TV has no touch.
+            val canAutoConfirmConsent = Utils.isProjectMediaPreGranted(this) ||
+                    MqttClientService.isAccessibilityServiceEnabled(this) ||
+                    // WRITE_SECURE_SETTINGS means App.onCreate() has just switched the
+                    // accessibility service on; give the platform a moment to bind it.
+                    SecureSettingsHelper.hasWriteSecureSettings(this)
+
+            if (canAutoConfirmConsent && MqttClientService.isRunning()) {
                 if (!MqttClientService.mediaProjectionApiPermissions) startProjection()
+            } else {
+                Log.i(TAG, "skipping screen-capture consent: no way to auto-confirm it")
             }
         }, 3000)
+    }
+
+    /** SGX-FTV: MqttClientService → "give me a token so remote view can start". */
+    private val projectionRequestReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            // The task can hold more than one PlayerActivity instance (rotation /
+            // re-launch), so several receivers may see the same broadcast. Debounce
+            // across instances — two consent activities for one request is wasteful and
+            // leaves a second dialog for the accessibility service to clean up.
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastConsentRequestAt < CONSENT_REQUEST_DEBOUNCE_MS) {
+                Log.d(TAG, "screen-capture consent request already in flight — ignoring")
+                return
+            }
+            lastConsentRequestAt = now
+
+            Log.i(TAG, "screen-capture token requested by service")
+            requestedForRemoteView = true
+            startProjection(force = true)
+        }
+    }
+
+    /** True while the pending consent request came from a start_remote_view command. */
+    private var requestedForRemoteView = false
+
+    private val consentWatchdog = Handler(Looper.getMainLooper())
+    private var consentPending = false
+
+    private val locationPermissionWatchdog = Handler(Looper.getMainLooper())
+    private var locationPermissionPending = false
+
+    override fun onDestroy() {
+        exitConfirmationDialog.dismiss()
+        consentWatchdog.removeCallbacksAndMessages(null)
+        locationPermissionWatchdog.removeCallbacksAndMessages(null)
+        LocalBroadcastManager.getInstance(this).unregisterReceiver(projectionRequestReceiver)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -114,26 +228,137 @@ class PlayerActivity : AppCompatActivity() {
         super.onResume()
     }
 
-    private fun startProjection() {
-        if (MqttClientService.mediaProjectionApiPermissions) {
-            Log.d(TAG, "media projection is already running ....!")
+    /**
+     * SGX-050: obtains the location runtime permission.
+     *
+     * Runs from the Activity because that is the only context that can show the system dialog
+     * at all — MqttClientService, which actually consumes the location, cannot. The helper
+     * prefers a silent root grant and refuses to raise an unanswerable dialog on a device with
+     * no input, so this is safe to call on every launch.
+     */
+    private fun acquireLocationPermission() {
+        if (LocationPermissionHelper.isGranted(this)) return
+
+        lifecycleScope.launch {
+            if (LocationPermissionHelper.ensureGrantedSilently(this@PlayerActivity)) {
+                // A silent grant means the location became resolvable without the CMS being
+                // told; push the new state rather than waiting for the next reconnect.
+                PlayerStateStore.requestPublish(this@PlayerActivity)
+                return@launch
+            }
+
+            if (LocationPermissionHelper.requestFromUserIfPossible(this@PlayerActivity)) {
+                armLocationPermissionWatchdog()
+            }
+        }
+    }
+
+    /**
+     * Reclaims the screen if nobody answers the location permission dialog.
+     *
+     * Same reasoning as the screen-capture consent watchdog — the touchscreen check that let
+     * the dialog through is only a heuristic, and a panel-less box that reports
+     * FEATURE_TOUCHSCREEN would otherwise have the playlist covered by a prompt forever — but
+     * NOT the same mechanism. `finishActivity(requestCode)` cannot reach this dialog:
+     * requestPermissions() launches it with the framework's own "who" token
+     * (`@android:requestPermissions:`), while finishActivity() matches on the activity's
+     * embedded id, so the two never pair up. Bringing the player back to the front is the
+     * reliable move; the abandoned dialog is left behind it, and its result — if it ever
+     * arrives — is still handled in onRequestPermissionsResult.
+     *
+     * Uses its own Handler because the projection path clears its watchdog with
+     * removeCallbacksAndMessages(null), which would take this callback with it.
+     */
+    private fun armLocationPermissionWatchdog() {
+        locationPermissionPending = true
+        locationPermissionWatchdog.removeCallbacksAndMessages(null)
+        locationPermissionWatchdog.postDelayed({
+            if (locationPermissionPending) {
+                Log.w(TAG, "location permission dialog unanswered — reclaiming the screen")
+                locationPermissionPending = false
+                startActivity(
+                    Intent(this, PlayerActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                )
+            }
+        }, LOCATION_PERMISSION_TIMEOUT_MS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != LocationPermissionHelper.REQUEST_CODE) return
+
+        locationPermissionPending = false
+        locationPermissionWatchdog.removeCallbacksAndMessages(null)
+
+        if (LocationPermissionHelper.isGranted(this)) {
+            Log.i(TAG, "location permission granted — republishing player state")
+            PlayerStateStore.requestPublish(this)
         } else {
+            // Not an error: the player falls back to the IP-derived estimate, and the helper
+            // will not prompt again.
+            Log.i(TAG, "location permission denied — falling back to IP geolocation")
+        }
+    }
+
+    private fun startProjection(force: Boolean = false) {
+        if (!force && MqttClientService.mediaProjectionApiPermissions) {
+            Log.d(TAG, "media projection is already running ....!")
+            return
+        }
+        try {
             val mProjectionManager =
                 getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(
                 mProjectionManager.createScreenCaptureIntent(), REQUEST_CODE_CAPTURE_PERMISSION
             )
+
+            // SGX-FTV: on an unprovisioned player nothing can confirm the dialog for us, and
+            // a consent dialog parked on top of the playlist is worse than no remote view.
+            // Someone with the TV remote can still press "Start now" (which also ticks the
+            // app-op, so it is a one-time thing) — but if nobody does, dismiss it.
+            consentPending = true
+            consentWatchdog.removeCallbacksAndMessages(null)
+            consentWatchdog.postDelayed({
+                if (consentPending) {
+                    Log.w(TAG, "screen-capture consent not confirmed — dismissing the dialog")
+                    finishActivity(REQUEST_CODE_CAPTURE_PERMISSION)
+                    consentPending = false
+                    requestedForRemoteView = false
+                }
+            }, CONSENT_TIMEOUT_MS)
+        } catch (e: Exception) {
+            // Some TV ROMs ship no consent activity at all — never crash the player over it.
+            Log.e(TAG, "screen-capture consent could not be requested", e)
+            requestedForRemoteView = false
+            consentPending = false
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CODE_CAPTURE_PERMISSION && resultCode == Activity.RESULT_OK) {
+        if (requestCode != REQUEST_CODE_CAPTURE_PERMISSION) return
+
+        consentPending = false
+        consentWatchdog.removeCallbacksAndMessages(null)
+
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            Log.i(TAG, "screen-capture consent granted (remoteView=$requestedForRemoteView)")
             val intent = Intent(this, MqttClientService::class.java)
             intent.putExtra("data", data)
             intent.putExtra("result_code", resultCode)
+            if (requestedForRemoteView) intent.putExtra("start_remote_view", true)
             startService(intent)
+        } else {
+            Log.w(TAG, "screen-capture consent denied (resultCode=$resultCode)")
         }
+        requestedForRemoteView = false
     }
 
     private fun removeAllFragments(fragmentManager: FragmentManager) {

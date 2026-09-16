@@ -1,6 +1,7 @@
 package com.signagex.ai.utils
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -56,6 +57,27 @@ object Utils {
     fun isFireTVDevice(context: Context): Boolean {
         return Build.MANUFACTURER.equals("Amazon", ignoreCase = true) &&
                 context.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    }
+
+    /**
+     * SGX-FTV: true when the PROJECT_MEDIA app-op is pre-granted to this package.
+     *
+     * SystemUI's screen-capture consent activity short-circuits to RESULT_OK when the op
+     * is MODE_ALLOWED, so the dialog never appears. Unattended players (Fire TV Stick has
+     * no touchscreen, so nobody can tap "Start now") are provisioned once over ADB:
+     *   adb shell appops set com.signagex.ai PROJECT_MEDIA allow
+     * The op is stored in /data/system/appops.xml and survives reboots and app updates.
+     */
+    @Suppress("DEPRECATION")
+    fun isProjectMediaPreGranted(context: Context): Boolean {
+        return try {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            appOps.checkOpNoThrow(
+                "android:project_media", android.os.Process.myUid(), context.packageName
+            ) == AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
     }
 
 
