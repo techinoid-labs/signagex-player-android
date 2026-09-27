@@ -366,18 +366,19 @@ object PlayerSettings {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
             if (mute) {
-                audioManager.setStreamVolume(
-                    AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI
-                )
+                // SGX-061: no flags. FLAG_SHOW_UI pops the system volume slider over the
+                // content, and applySettings() runs on every campaign assign, so the panel
+                // appeared on screen each time a campaign changed. The volume still changes —
+                // it just does it silently, which is what a signage player wants.
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
                 Log.d(TAG, "Audio muted")
             } else {
                 // SGX-011: Actually restore the volume when unmuting.
                 // Restores to 50% of max volume as a sensible default.
                 val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 val restoredVolume = (maxVolume * 0.5).toInt()
-                audioManager.setStreamVolume(
-                    AudioManager.STREAM_MUSIC, restoredVolume, AudioManager.FLAG_SHOW_UI
-                )
+                // SGX-061: no flags — see the mute branch above.
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restoredVolume, 0)
                 Log.d(TAG, "Audio unmuted. Volume restored to: $restoredVolume (50% of max $maxVolume)")
             }
             val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
