@@ -133,6 +133,14 @@
         </service>
 
 
+        <!-- Read-only player identity for the MPM Launcher (RDMC device key).
+             Exported without a permission by design; caller-package allow-list
+             is enforced in PlayerIdentityProvider. -->
+        <provider
+            android:name=".data.provider.PlayerIdentityProvider"
+            android:authorities="com.signagex.ai.identity"
+            android:exported="true" />
+
     </application>
 
 </manifest>
