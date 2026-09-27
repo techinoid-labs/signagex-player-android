@@ -20,6 +20,7 @@ import com.signagex.ai.adslot.playback.ResolvedAdPlay
 import com.signagex.ai.adslot.pop.ProofOfPlayRepository
 import com.signagex.ai.data.pop.ContentPlayTracker
 import com.signagex.ai.data.pop.ContentProofOfPlayPublisher
+import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
 import com.signagex.ai.domain.model.common.MediaItem
@@ -46,6 +47,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     @Inject
     lateinit var contentProofOfPlayPublisher: ContentProofOfPlayPublisher
+
+    @Inject
+    lateinit var restrictionEngine: RestrictionEngine
 
     private lateinit var mainFrameLayout: FrameLayout
     private lateinit var mMediaPlaylist: MediaPlaylist
@@ -130,6 +134,19 @@ class ZoneFragment : Fragment(), IPlaylistController {
             finalizeContentPlay()
             pendingAdPlay = null
 
+            // SGX-056: honour the item's own schedule. The CMS sends `schedule.restrictions`
+            // on every media item and the player used to ignore them completely — an item
+            // scheduled for a window played around the clock.
+            if (!isMediaScheduled(mediaItem)) {
+                Log.i(
+                    TAG,
+                    "media ${mediaItem.id} in zone ${parentCampaign.id} is outside its " +
+                        "schedule — trying next item",
+                )
+                skippedCount++
+                continue
+            }
+
             if (mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN) {
                 handleNestedZones(mediaItem.zones.orEmpty(), parentCampaign)
                 return
@@ -197,7 +214,24 @@ class ZoneFragment : Fragment(), IPlaylistController {
             }
         }
 
-        Log.w(TAG, "all media skipped or unavailable in zone ${parentCampaign.id}")
+        // SGX-056: nothing in this zone is playable right now — an empty ad slot, or every
+        // item outside its schedule. Without a retry the zone stays blank until the campaign
+        // itself changes, so a window that opens in five minutes would never be noticed.
+        Log.w(TAG, "all media skipped or unavailable in zone ${parentCampaign.id} — retrying later")
+        durationJob?.cancel()
+        durationJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            delay(EMPTY_ZONE_RETRY_MS)
+            withContext(Dispatchers.Main) { playNextMedia(parentCampaign) }
+        }
+    }
+
+    /**
+     * A media item with no `schedule` block is unrestricted — the CMS only sends one when the
+     * user actually set something, so an absent schedule must not be read as "never play".
+     */
+    private fun isMediaScheduled(mediaItem: MediaItem): Boolean {
+        val schedule = mediaItem.schedule ?: return true
+        return restrictionEngine.isMediaScheduled(schedule.always_play, schedule.restrictions)
     }
 
     private fun setDuration(duration: Int, parentCampaign: CampaignZone) {
@@ -428,6 +462,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
         /** SGX-041: gap between two MediaCodec allocations, so they never land together. */
         private const val VIDEO_ZONE_STAGGER_MS = 2_000L
+
+        /** SGX-056: how often a zone with nothing playable re-checks. Matches the campaign scheduler's tick. */
+        private const val EMPTY_ZONE_RETRY_MS = 30_000L
         const val TAG = "ZoneFragment"
 
         fun newInstance(

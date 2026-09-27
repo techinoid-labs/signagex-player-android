@@ -27,6 +27,9 @@ object DownloadManagerHelper {
     private const val MAX_RETRIES = 3
     private const val STALL_TIMEOUT_MS = 2 * 60 * 1000L  // 2 minutes
 
+    /** SGX-057: how stale a `.part` must be before [cleanupOrphanedParts] will delete it. */
+    private const val ORPHAN_AGE_MS = 6 * 60 * 60 * 1000L  // 6 hours
+
     /**
      * SGX-052: Downloads land here first and are renamed to the real filename only once
      * complete, so a file at the final path always means a whole file.
@@ -421,6 +424,203 @@ object DownloadManagerHelper {
         } finally {
             cursor?.close()
         }
+    }
+
+    /**
+     * SGX-057: Promotes every finished-but-still-`.part` download, without needing any
+     * in-memory state or a live DownloadFragment.
+     *
+     * Before this, [promoteCompletedDownload] could only be reached through
+     * [getDownloadStatus], which needs `pendingDownloads[url]` — an in-memory map — and is
+     * only polled while the download screen is on top. A download that finished after the
+     * player had moved on to playback therefore stayed at its `.part` path forever: the
+     * renderer looked for the real filename, did not find it, and drew an empty zone.
+     *
+     * Measured on the RK3399 (player 96900E): `Bus signs.jpg` reported SUCCESS at 19:35:34,
+     * playback resumed two seconds later, and the file sat at
+     * `…-Bus signs.jpg.part` (2,284,434 bytes — complete) showing a white screen until an
+     * unrelated publish at 19:38:43 happened to re-run the polling path and promote it.
+     *
+     * This reads the system DownloadManager's own rows instead, so it works after the
+     * fragment is gone and after the process has been restarted. Safe to call at any time.
+     *
+     * @return how many files were promoted.
+     */
+    fun sweepCompletedDownloads(context: Context): Int {
+        return try {
+            val downloadManager =
+                context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val cursor = downloadManager.query(DownloadManager.Query()) ?: return 0
+
+            var promoted = 0
+            cursor.use { c ->
+                val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val localIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                val sizeIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                if (statusIdx < 0 || localIdx < 0) return 0
+
+                while (c.moveToNext()) {
+                    if (c.getInt(statusIdx) != DownloadManager.STATUS_SUCCESSFUL) continue
+
+                    val localUri = c.getString(localIdx) ?: continue
+                    val part = Uri.parse(localUri).path?.let { File(it) } ?: continue
+                    if (!part.name.endsWith(PART_SUFFIX) || !part.exists()) continue
+
+                    val expected = if (sizeIdx >= 0) c.getLong(sizeIdx) else -1L
+                    if (promotePartFile(part, expected)) promoted++
+                }
+            }
+
+            if (promoted > 0) Log.i(TAG, "Swept $promoted completed download(s) into place")
+            promoted
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sweeping completed downloads: ${e.message}", e)
+            0
+        }
+    }
+
+    /**
+     * SGX-057: promotes one `.part` file, given only the file itself. Shares the truncation
+     * and rename rules with [promoteCompletedDownload], which still handles the in-session
+     * path where the URL and download id are known.
+     */
+    private fun promotePartFile(part: File, expectedBytes: Long): Boolean {
+        val target = File(part.parentFile, part.name.removeSuffix(PART_SUFFIX))
+
+        if (expectedBytes > 0 && part.length() != expectedBytes) {
+            Log.e(
+                TAG,
+                "Refusing to promote truncated download: ${target.name} has ${part.length()} " +
+                    "of $expectedBytes bytes — deleting so it is re-fetched",
+            )
+            part.delete()
+            return false
+        }
+        if (part.length() == 0L) {
+            Log.e(TAG, "Refusing to promote empty download: ${target.name}")
+            part.delete()
+            return false
+        }
+
+        if (target.exists()) target.delete()
+        if (!part.renameTo(target)) {
+            Log.e(TAG, "Failed to rename ${part.name} to ${target.name}")
+            return false
+        }
+
+        Log.i(TAG, "Download complete (swept): ${target.name} (${target.length()} bytes)")
+        return true
+    }
+
+    /**
+     * SGX-057: deletes `.part` files the system DownloadManager no longer knows about.
+     *
+     * A cancelled or force-stopped download leaves its sidecar behind with no row to promote
+     * it and no row to retry it — dead weight that never goes away. One such orphan
+     * (`d3825554-….html-1.part`, 680 KB) had been sitting on the 96900E player since
+     * 14 September. Only files older than [ORPHAN_AGE_MS] are touched, so a download that is
+     * actively being written is never at risk.
+     */
+    fun cleanupOrphanedParts(context: Context): Int {
+        return try {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return 0
+            val parts = dir.listFiles { f -> f.isFile && f.name.endsWith(PART_SUFFIX) }
+                ?: return 0
+            if (parts.isEmpty()) return 0
+
+            val known = knownPartPaths(context)
+            val cutoff = System.currentTimeMillis() - ORPHAN_AGE_MS
+            var removed = 0
+
+            parts.forEach { part ->
+                if (part.absolutePath in known) return@forEach
+                if (part.lastModified() > cutoff) return@forEach
+                if (part.delete()) {
+                    removed++
+                    Log.i(TAG, "Deleted orphaned partial: ${part.name} (${part.length()} bytes)")
+                }
+            }
+            removed
+        } catch (e: Exception) {
+            Log.e(TAG, "Error cleaning orphaned partials: ${e.message}", e)
+            0
+        }
+    }
+
+    /** Absolute paths of every `.part` the system DownloadManager still has a row for. */
+    private fun knownPartPaths(context: Context): Set<String> {
+        val downloadManager =
+            context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val cursor = downloadManager.query(DownloadManager.Query()) ?: return emptySet()
+        val paths = mutableSetOf<String>()
+        cursor.use { c ->
+            val localIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+            if (localIdx < 0) return emptySet()
+            while (c.moveToNext()) {
+                val localUri = c.getString(localIdx) ?: continue
+                Uri.parse(localUri).path?.let { paths.add(it) }
+            }
+        }
+        return paths
+    }
+
+    /**
+     * SGX-057: bytes fetched vs bytes expected across [allUrls], for the progress readout.
+     *
+     * The download screen used to show `completedFiles * 100 / totalFiles`, which for the
+     * common single-file campaign is 0% for the entire download and then 100%. On a slow
+     * link that is a frozen "0% — 0/1" for minutes, and it is indistinguishable from a hung
+     * player — measured on the 96900E screen: a 2.28 MB image took 5 minutes at ~10 KB/s and
+     * the operator reasonably reported the player as stuck. The byte counts were already
+     * known and even logged per file; they just never reached the UI.
+     *
+     * Files already on disk count as fully fetched. Returns `null` when no size is known for
+     * anything yet, so the caller can fall back to the file count rather than show a
+     * meaningless 0%.
+     */
+    fun getByteProgress(context: Context, allUrls: List<String>): Pair<Long, Long>? {
+        if (allUrls.isEmpty()) return null
+
+        var downloaded = 0L
+        var total = 0L
+        var sawAnySize = false
+
+        val downloadManager =
+            context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+
+        allUrls.forEach { url ->
+            val finalPath = finalFile(context, url)
+            if (finalPath.exists() && finalPath.length() > 0) {
+                val len = finalPath.length()
+                downloaded += len
+                total += len
+                sawAnySize = true
+                return@forEach
+            }
+
+            val downloadId = pendingDownloads[url] ?: return@forEach
+            try {
+                downloadManager.query(DownloadManager.Query().setFilterById(downloadId))
+                    ?.use { c ->
+                        if (!c.moveToFirst()) return@use
+                        val soFar = c.getLong(
+                            c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        )
+                        val size = c.getLong(
+                            c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        )
+                        if (size > 0) {
+                            downloaded += soFar.coerceAtMost(size)
+                            total += size
+                            sawAnySize = true
+                        }
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read byte progress for ${getFileNameFromUrl(url)}: ${e.message}")
+            }
+        }
+
+        return if (sawAnySize && total > 0) Pair(downloaded, total) else null
     }
 
     /**

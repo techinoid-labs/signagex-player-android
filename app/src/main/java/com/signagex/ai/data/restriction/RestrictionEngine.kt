@@ -12,6 +12,13 @@ import java.util.TimeZone
 class RestrictionEngine {
     private val TAG = "RestrictionEngine"
     private val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+    /**
+     * Who this screen is, for `player_tag` / `player_name` / `player_os` restrictions.
+     * Written once the pairing response is parsed; read from the scheduler's background loop.
+     */
+    @Volatile
+    private var playerContext: PlayerContext = PlayerContext.EMPTY
     
     private val timeFormatters = listOf(
         SimpleDateFormat("HH:mm", Locale.US),
@@ -27,39 +34,117 @@ class RestrictionEngine {
         timeFormatters.forEach { it.timeZone = TimeZone.getDefault() }
     }
 
-    fun isCampaignScheduled(schedule: CampaignSchedule?): Boolean {
+    /**
+     * SGX-056: tells the engine which screen it is running on, so identity restrictions
+     * (`player_tag`, `player_name`, `player_os`) can actually be answered.
+     */
+    fun updatePlayerContext(context: PlayerContext) {
+        if (context != playerContext) {
+            Log.i(TAG, "Player context updated: tags=${context.tags}, name=${context.name}, os=${context.os}")
+        }
+        playerContext = context
+    }
+
+    /**
+     * SGX-056: merges what the latest payload actually told us about this screen, keeping
+     * anything it did not mention.
+     *
+     * `startSignage()` re-reads the device-details blob on every MQTT message, and not every
+     * message carries the full CMS record — an `action_setup_player` refresh can arrive with
+     * no `data` block at all. Assigning the parsed values straight in made the player's own
+     * name flip to null moments after it was resolved, so a `player_name` restriction would
+     * pass and then fail for no reason the operator could see. A null or blank field means
+     * "not sent", never "cleared".
+     */
+    fun mergePlayerIdentity(tags: List<String>?, name: String?, os: String?) {
+        val current = playerContext
+        updatePlayerContext(
+            current.copy(
+                tags = tags?.takeIf { it.isNotEmpty() } ?: current.tags,
+                name = name?.takeIf { it.isNotBlank() } ?: current.name,
+                os = os?.takeIf { it.isNotBlank() } ?: current.os,
+            )
+        )
+    }
+
+    /**
+     * Tags arrive on the campaign payload rather than the pairing response, so they are
+     * filled in once the playlist is parsed — media-item restrictions have no campaign
+     * object of their own to read them from.
+     */
+    fun updatePlayerTags(tags: List<String>) {
+        updatePlayerContext(playerContext.copy(tags = tags))
+    }
+
+    fun isCampaignScheduled(schedule: CampaignSchedule?): Boolean =
+        isCampaignScheduled(schedule, null)
+
+    /**
+     * @param playerTags the `player_tags` array that came down with this campaign — the CMS
+     *        fills it with THIS player's tags. Null falls back to the tags in
+     *        [updatePlayerContext], so callers that only hold a schedule still work.
+     */
+    fun isCampaignScheduled(schedule: CampaignSchedule?, playerTags: List<String>?): Boolean {
         if (schedule == null) {
             Log.w(TAG, "Campaign schedule is null, denying playback")
             return false
         }
+        return isScheduled(schedule.always_play, schedule.restrictions, playerTags, "campaign")
+    }
 
+    /**
+     * SGX-056: the same evaluation for a single media item's schedule. Item-level schedules
+     * used to be parsed into a shape with no `restrictions` field and were never read by
+     * anything, so per-item scheduling silently did nothing.
+     */
+    fun isMediaScheduled(
+        alwaysPlay: Boolean?,
+        restrictions: List<Restriction>?,
+        playerTags: List<String>? = null,
+    ): Boolean = isScheduled(alwaysPlay, restrictions, playerTags, "media item")
+
+    private fun isScheduled(
+        alwaysPlay: Boolean?,
+        restrictions: List<Restriction>?,
+        playerTags: List<String>?,
+        what: String,
+    ): Boolean {
         return try {
-            if (schedule.always_play == true) {
-                Log.d(TAG, "Campaign has always_play=true, allowing playback")
+            if (alwaysPlay == true) {
+                Log.d(TAG, "$what has always_play=true, allowing playback")
                 return true
             }
 
-            val restrictions = schedule.restrictions
             if (restrictions.isNullOrEmpty()) {
-                Log.d(TAG, "No restrictions defined and always_play=false, denying playback")
+                Log.d(TAG, "No restrictions defined on $what and always_play=false, denying playback")
                 return false
             }
 
             val currentDate = getCurrentDate()
             val currentTime = getCurrentTime()
-            Log.d(TAG, "Evaluating ${restrictions.size} restrictions at date=$currentDate, time=$currentTime")
+            // An empty array is "not sent", not "this screen has no tags" — fall back to the
+            // identity established from the pairing response rather than clearing it.
+            val context = playerTags?.takeIf { it.isNotEmpty() }
+                ?.let { playerContext.copy(tags = it) }
+                ?: playerContext
+            Log.d(
+                TAG,
+                "Evaluating ${restrictions.size} restrictions on $what at " +
+                    "date=${formatDate(currentDate)}, time=${formatTime(currentTime)}, " +
+                    "tz=${TimeZone.getDefault().id}, tags=${context.tags}"
+            )
 
             restrictions.all { restriction ->
-                evaluateRestriction(restriction, currentDate, currentTime).also { result ->
+                evaluateRestriction(restriction, currentDate, currentTime, context).also { result ->
                     if (!result) {
                         Log.d(TAG, "Restriction failed: type=${restriction.type}, operator=${restriction.operator}, values=${restriction.values}")
                     }
                 }
             }.also { result ->
-                if (result) Log.d(TAG, "All restrictions passed, campaign is scheduled")
+                if (result) Log.d(TAG, "All restrictions passed, $what is scheduled")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error evaluating campaign schedule: ${e.message}", e)
+            Log.e(TAG, "Error evaluating $what schedule: ${e.message}", e)
             false
         }
     }
@@ -67,21 +152,76 @@ class RestrictionEngine {
     private fun evaluateRestriction(
         restriction: Restriction,
         currentDate: Calendar,
-        currentTime: Calendar
+        currentTime: Calendar,
+        context: PlayerContext,
     ): Boolean {
         return try {
             when (restriction.type.lowercase()) {
                 "date" -> evaluateDateRestriction(restriction, currentDate)
                 "time" -> evaluateTimeRestriction(restriction, currentTime)
+                "player_tag" -> evaluateTextRestriction(restriction, context.tags, "player_tag")
+                "player_name" -> evaluateTextRestriction(
+                    restriction, listOfNotNull(context.name), "player_name"
+                )
+                "player_os", "player_platform" -> evaluateTextRestriction(
+                    restriction, listOf(context.os), "player_os"
+                )
                 else -> {
-                    Log.w(TAG, "Unknown restriction type: ${restriction.type}")
-                    false
+                    // SGX-056: fail OPEN, not closed. The CMS adds restriction types without a
+                    // coordinated player release, and it has already decided this campaign
+                    // belongs on this screen before publishing it. Denying on an unrecognised
+                    // type turns every new CMS feature into a black screen on older players —
+                    // which is exactly the bug this whole change exists to fix.
+                    Log.e(
+                        TAG,
+                        "Unsupported restriction type '${restriction.type}' " +
+                            "(operator=${restriction.operator}, values=${restriction.values}) — " +
+                            "ignoring it instead of blocking playback"
+                    )
+                    true
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error evaluating restriction (type=${restriction.type}, operator=${restriction.operator}): ${e.message}", e)
             false
         }
+    }
+
+    /**
+     * Shared evaluation for the identity restrictions. [actual] is what this player has —
+     * a tag list, or a single-element list holding the player name / OS. Matching is
+     * case-insensitive because the CMS free-texts tags and names.
+     *
+     * Operators mirror the CMS editor (`RestrictionDetailEditor.tsx`): `is`, `is-not`,
+     * `contains`, `not-contains`, `empty`, `not-empty`.
+     */
+    private fun evaluateTextRestriction(
+        restriction: Restriction,
+        actual: List<String>,
+        label: String,
+    ): Boolean {
+        val present = actual.map { it.trim() }.filter { it.isNotEmpty() }
+        val wanted = restriction.values.map { it.trim() }.filter { it.isNotEmpty() }
+        val operator = restriction.operator.trim().lowercase().replace('_', '-')
+
+        val result = when (operator) {
+            "empty" -> present.isEmpty()
+            "not-empty" -> present.isNotEmpty()
+            "is", "in", "is-one-of" ->
+                wanted.any { value -> present.any { it.equals(value, ignoreCase = true) } }
+            "is-not", "not-in" ->
+                wanted.none { value -> present.any { it.equals(value, ignoreCase = true) } }
+            "contains" ->
+                wanted.any { value -> present.any { it.contains(value, ignoreCase = true) } }
+            "not-contains", "does-not-contain" ->
+                wanted.none { value -> present.any { it.contains(value, ignoreCase = true) } }
+            else -> {
+                Log.e(TAG, "Unknown $label operator '${restriction.operator}' — ignoring restriction")
+                true
+            }
+        }
+        Log.d(TAG, "$label $operator check: player=$present, values=$wanted = $result")
+        return result
     }
 
     private fun evaluateDateRestriction(restriction: Restriction, currentDate: Calendar): Boolean {
@@ -201,14 +341,14 @@ class RestrictionEngine {
             }
             "not-on" -> {
                 val result = values.none { timeStr ->
-                    parseTime(timeStr)?.let { compareTimes(currentTime, it) == 0 } ?: false
+                    parseTime(timeStr)?.let { compareTimesToMinute(currentTime, it) == 0 } ?: false
                 }
                 Log.d(TAG, "Time not-on check: ${formatTime(currentTime)} not in ${values} = $result")
                 result
             }
             "on" -> {
                 val result = values.any { timeStr ->
-                    parseTime(timeStr)?.let { compareTimes(currentTime, it) == 0 } ?: false
+                    parseTime(timeStr)?.let { compareTimesToMinute(currentTime, it) == 0 } ?: false
                 }
                 Log.d(TAG, "Time on check: ${formatTime(currentTime)} in ${values} = $result")
                 result
@@ -370,6 +510,20 @@ class RestrictionEngine {
         return day1 - day2
     }
 
+    /**
+     * SGX-056: "time is on 14:00" means DURING the minute 14:00, not at the instant
+     * 14:00:00. [compareTimes] includes seconds, and the CMS only ever sends HH:mm (so the
+     * parsed value has seconds = 0) — an `on` restriction was therefore true for exactly one
+     * second per day and the scheduler, which wakes every 30s, could essentially never catch
+     * it. The screen stayed on "No Scheduled Content Found" all day.
+     */
+    private fun compareTimesToMinute(time1: Calendar, time2: Calendar): Int {
+        val hour1 = time1.get(Calendar.HOUR_OF_DAY)
+        val hour2 = time2.get(Calendar.HOUR_OF_DAY)
+        if (hour1 != hour2) return hour1 - hour2
+        return time1.get(Calendar.MINUTE) - time2.get(Calendar.MINUTE)
+    }
+
     private fun compareTimes(time1: Calendar, time2: Calendar): Int {
         val hour1 = time1.get(Calendar.HOUR_OF_DAY)
         val hour2 = time2.get(Calendar.HOUR_OF_DAY)
@@ -401,7 +555,6 @@ class RestrictionEngine {
             val restrictions = schedule.restrictions
             if (restrictions.isNullOrEmpty()) return null
 
-            val currentDate = getCurrentDate()
             var latestEndDateTime: Calendar? = null
 
             restrictions.forEach { restriction ->
@@ -436,39 +589,13 @@ class RestrictionEngine {
                             }
                         }
                     }
-                    "time" -> {
-                        when (restriction.operator.lowercase()) {
-                            "is-between" -> {
-                                if (restriction.values.size >= 2) {
-                                    parseTime(restriction.values[1])?.let { endTime ->
-                                        val endDateTime = Calendar.getInstance()
-                                        endDateTime.timeInMillis = currentDate.timeInMillis
-                                        endDateTime.set(Calendar.HOUR_OF_DAY, endTime.get(Calendar.HOUR_OF_DAY))
-                                        endDateTime.set(Calendar.MINUTE, endTime.get(Calendar.MINUTE))
-                                        endDateTime.set(Calendar.SECOND, endTime.get(Calendar.SECOND))
-                                        if (latestEndDateTime == null || endDateTime.after(latestEndDateTime)) {
-                                            latestEndDateTime = endDateTime
-                                        }
-                                    }
-                                }
-                            }
-                            "is-before" -> {
-                                if (restriction.values.isNotEmpty()) {
-                                    parseTime(restriction.values[0])?.let { beforeTime ->
-                                        val endDateTime = Calendar.getInstance()
-                                        endDateTime.timeInMillis = currentDate.timeInMillis
-                                        endDateTime.set(Calendar.HOUR_OF_DAY, beforeTime.get(Calendar.HOUR_OF_DAY))
-                                        endDateTime.set(Calendar.MINUTE, beforeTime.get(Calendar.MINUTE))
-                                        endDateTime.set(Calendar.SECOND, beforeTime.get(Calendar.SECOND))
-                                        endDateTime.add(Calendar.SECOND, -1)
-                                        if (latestEndDateTime == null || endDateTime.after(latestEndDateTime)) {
-                                            latestEndDateTime = endDateTime
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // SGX-056: a `time` restriction is a DAILY window, not an end of life.
+                    // It used to contribute here, and CampaignScheduler treats the end time as
+                    // terminal — once passed it marks the campaign invalid and stops
+                    // re-evaluating it. A campaign restricted to 17:04–20:04 with no date range
+                    // therefore died at 20:04 on its first evening and never came back the next
+                    // day. Only `date` restrictions can end a campaign; the daily window is
+                    // enforced by the per-tick isCampaignScheduled() check instead.
                 }
             }
 

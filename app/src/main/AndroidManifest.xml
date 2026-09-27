@@ -42,6 +42,16 @@
         tools:ignore="QueryAllPackagesPermission" />
 
 
+    <!--
+         SGX-060: demoTDM's transit provider. The player already holds QUERY_ALL_PACKAGES, so
+         this is not what makes the lookup resolve today — it is declared so the dependency is
+         explicit and the provider stays reachable under Android 11+ package visibility if that
+         restricted permission is ever dropped.
+    -->
+    <queries>
+        <provider android:authorities="transit.provider" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -88,6 +98,21 @@
             android:exported="true">
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+
+        <!--
+            SGX-057: must live in the manifest, not in DownloadFragment. A download that
+            finishes after playback has started has no fragment left to hear about it, and
+            its file would stay at its `.part` path — present, complete, and invisible to the
+            renderer.
+        -->
+        <receiver
+            android:name=".data.receiver.DownloadCompleteReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
             </intent-filter>
         </receiver>
 

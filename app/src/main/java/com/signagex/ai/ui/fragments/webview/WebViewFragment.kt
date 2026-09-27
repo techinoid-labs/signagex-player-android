@@ -13,13 +13,25 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.R
+import com.signagex.ai.data.transit.TransitDataSource
+import com.signagex.ai.data.transit.TransitJsBridge
 import com.signagex.ai.ui.fragments.BaseFragment
+import dagger.hilt.android.AndroidEntryPoint
 import com.signagex.ai.utils.FileUtils.getFilePath
+import org.json.JSONObject
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class WebViewFragment : BaseFragment() {
 
     private var webView: WebView? = null
     private val handler = Handler(Looper.getMainLooper())
+
+    // SGX-060: Transit data published by demoTDM, surfaced to web apps in this WebView.
+    @Inject
+    lateinit var transitDataSource: TransitDataSource
+
+    private val transitListener = TransitDataSource.Listener { json -> publishTransitObject(json) }
 
     // SGX-049: Retry loading if page renders blank (contentHeight == 0)
     private var loadRetryCount = 0
@@ -37,6 +49,7 @@ class WebViewFragment : BaseFragment() {
         val view = inflater.inflate(R.layout.fragment_webview, container, false)
         webView = view.findViewById(R.id.web_view)
         setupWebView()
+        startTransitListening()
         loadUrl()
         return view
     }
@@ -50,6 +63,7 @@ class WebViewFragment : BaseFragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         handler.removeCallbacksAndMessages(null)
+        stopTransitListening()
         releaseWebViewResources()
     }
 
@@ -63,6 +77,9 @@ class WebViewFragment : BaseFragment() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
 
+            // SGX-060: Bound before any load so the interface exists on first page evaluation.
+            addJavascriptInterface(TransitJsBridge(transitDataSource), TransitJsBridge.JS_NAME)
+
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
@@ -72,6 +89,9 @@ class WebViewFragment : BaseFragment() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    // SGX-060: Deliver what we already hold so the page need not wait for
+                    // demoTDM's next write to render its first frame.
+                    publishTransitObject(transitDataSource.latestTransitObject)
                     // SGX-049: Check if page rendered content or is blank.
                     // After DownloadManager completes, the file may not be fully flushed.
                     // WebView loads an empty/partial file → blank white page.
@@ -145,6 +165,43 @@ class WebViewFragment : BaseFragment() {
             } else {
                 Log.e(TAG, "URL is null for media: ${mediaData.id}")
             }
+        }
+    }
+
+    /**
+     * SGX-060: Starts listening to demoTDM while this WebView is on screen.
+     *
+     * Registration is scoped to the fragment view rather than the process, so the player only
+     * talks to the transit provider while a web app is actually being played. TransitDataSource
+     * reference counts, so several zones each hosting a WebView share one observer.
+     */
+    private fun startTransitListening() {
+        transitDataSource.start()
+        transitDataSource.addListener(transitListener)
+    }
+
+    private fun stopTransitListening() {
+        transitDataSource.removeListener(transitListener)
+        transitDataSource.stop()
+    }
+
+    /**
+     * SGX-060: Pushes a transit object into the page as a `signagex-transit` window event.
+     *
+     * Web apps that poll SignageXTransit.getTransitObject() on a timer ignore this; it is here
+     * so an event-driven page can update the moment demoTDM publishes instead of up to a second
+     * later. Arrives on the observer thread, so it hops to the main thread to touch the WebView.
+     */
+    private fun publishTransitObject(json: String?) {
+        val payload = json ?: return
+        handler.post {
+            val wv = webView ?: return@post
+            // JSONObject.quote emits a fully escaped JS string literal, so provider content
+            // cannot terminate the literal and execute as script.
+            val script = "window.dispatchEvent(new CustomEvent(" +
+                "'${TransitJsBridge.JS_EVENT}',{detail:${JSONObject.quote(payload)}}));"
+            runCatching { wv.evaluateJavascript(script, null) }
+                .onFailure { Log.w(TAG, "Failed to deliver transit object to WebView", it) }
         }
     }
 

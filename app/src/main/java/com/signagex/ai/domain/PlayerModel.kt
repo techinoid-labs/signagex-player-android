@@ -47,7 +47,28 @@ data class PlayerModel(
         alternate = ["organisation", "org", "organization_details", "organisation_details"],
     )
     val organization: JsonObject? = null,
+
+    /**
+     * SGX-056: the CMS's own record for this screen, as returned by `player/connection`.
+     *
+     * This is where the player's identity actually lives — [PlayerDetails.tags] and
+     * [PlayerDetails.name] are what `player_tag` / `player_name` restrictions are matched
+     * against. The top-level [player_name] is not always sent (it is null on a paired
+     * RK3399 box in the field, while `data.name` holds "Android LHR Bottom Right"), so the
+     * restriction engine reads this block first and falls back to [player_name].
+     */
+    val data: PlayerDetails? = null,
 )
+
+/** Only the fields the player needs; the CMS sends many more and Gson drops them. */
+data class PlayerDetails(
+    val id: String? = null,
+    val name: String? = null,
+    val tags: List<String>? = null,
+    val osversion: String? = null,
+    /** IANA id the CMS holds for this screen. Null when the operator never set one. */
+    val timezone: String? = null,
+) : Serializable
 
 data class Setting(
     val volume: Int,
