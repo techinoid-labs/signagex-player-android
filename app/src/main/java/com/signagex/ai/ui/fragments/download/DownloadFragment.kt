@@ -265,16 +265,28 @@ class DownloadFragment : Fragment() {
             return
         }
         
-        val progress = if (total > 0) {
-            (completed * 100) / total
-        } else {
-            0
+        // SGX-057: prefer bytes over files. Counting finished files leaves a single-file
+        // campaign pinned at 0% for the whole download, which on a slow link reads as a hung
+        // player rather than a slow one. Falls back to the file count only while no size is
+        // known yet (downloads still queuing).
+        val bytes = try {
+            DownloadManagerHelper.getByteProgress(requireContext(), allUrls)
+        } catch (e: Exception) {
+            Log.w(TAG, "Byte progress unavailable: ${e.message}")
+            null
         }
-        
+
+        val progress = when {
+            bytes != null -> ((bytes.first * 100) / bytes.second).toInt().coerceIn(0, 100)
+            total > 0 -> (completed * 100) / total
+            else -> 0
+        }
+
         try {
             progressTextView.text = "$progress%"
             totalFilesTextView.text = "$completed/$total"
-            Log.d(TAG, "Download progress: $completed/$total ($progress%)")
+            val detail = bytes?.let { " [${it.first / 1024}KB/${it.second / 1024}KB]" } ?: ""
+            Log.d(TAG, "Download progress: $completed/$total ($progress%)$detail")
         } catch (e: Exception) {
             Log.e(TAG, "Error updating progress bar", e)
         }

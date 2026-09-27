@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Transit Next Stops</title>
+<style>
+  /* Laid out for the 1920x540 ultrawide strip these players drive.
+     Two columns: the imminent stop on the left, the ones after it on the right. */
+  :root{
+    --bg:#0b0f14; --panel:#141b24; --line:#223040;
+    --fg:#eef4fb; --muted:#8fa3b8; --accent:#31d0aa; --warn:#ffb020;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{
+    background:var(--bg); color:var(--fg);
+    font-family:"Helvetica Neue",Arial,sans-serif;
+    display:flex; flex-direction:column;
+  }
+
+  header{
+    display:flex; align-items:center; gap:16px;
+    padding:10px 22px; background:var(--panel);
+    border-bottom:2px solid var(--line); flex:none;
+  }
+  .badge{
+    background:var(--accent); color:#04231c; font-weight:800;
+    font-size:30px; line-height:1; padding:9px 15px; border-radius:8px;
+    min-width:70px; text-align:center;
+  }
+  .route-name{font-size:25px; font-weight:700; line-height:1.15}
+  .trip{font-size:13px; color:var(--muted); margin-top:2px}
+  .spacer{flex:1}
+  .status{font-size:13px; color:var(--muted); text-align:right; line-height:1.45}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;
+       background:var(--warn);margin-right:6px;vertical-align:middle}
+  .dot.live{background:var(--accent)}
+
+  main{flex:1; display:flex; min-height:0}
+
+  .next{
+    width:44%; padding:18px 22px; border-right:2px solid var(--line);
+    display:flex; flex-direction:column; justify-content:center;
+  }
+  .label{font-size:12px; letter-spacing:.2em; color:var(--muted); text-transform:uppercase}
+  .next-name{font-size:46px; font-weight:800; margin-top:6px; line-height:1.08}
+  .next-eta{font-size:22px; color:var(--accent); margin-top:10px; font-weight:700}
+
+  .list{flex:1; padding:10px 22px; overflow:hidden}
+  .row{
+    display:flex; align-items:center; gap:14px;
+    padding:9px 0; border-bottom:1px solid var(--line);
+  }
+  .rank{
+    width:26px;height:26px;border-radius:50%;background:var(--line);
+    color:var(--fg);font-size:13px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;flex:none;
+  }
+  .stop{flex:1; font-size:20px; font-weight:600; white-space:nowrap;
+        overflow:hidden; text-overflow:ellipsis}
+  .xfer{
+    font-size:11px;color:var(--muted);border:1px solid var(--line);
+    padding:2px 8px;border-radius:20px;flex:none;
+  }
+  .eta{font-size:20px; font-weight:700; color:var(--accent);
+       min-width:84px; text-align:right; flex:none}
+  .eta.sched{color:var(--muted)}
+
+  footer{
+    display:flex; gap:20px; flex-wrap:nowrap; overflow:hidden;
+    padding:8px 22px; background:var(--panel);
+    border-top:2px solid var(--line); font-size:13px; color:var(--muted); flex:none;
+  }
+  footer b{color:var(--fg); font-weight:600}
+  .empty{padding:24px 0; font-size:20px; color:var(--muted)}
+</style>
+</head>
+<body>
+  <header>
+    <div class="badge" id="badge">--</div>
+    <div>
+      <div class="route-name" id="routeName">Waiting for transit feed</div>
+      <div class="trip" id="tripLabel"></div>
+    </div>
+    <div class="spacer"></div>
+    <div class="status">
+      <div><span class="dot" id="dot"></span><span id="bridge">bridge: checking</span></div>
+      <div id="updated">no data yet</div>
+    </div>
+  </header>
+
+  <main>
+    <div class="next">
+      <div class="label">Next Stop</div>
+      <div class="next-name" id="nextName">--</div>
+      <div class="next-eta" id="nextEta"></div>
+    </div>
+    <div class="list" id="list">
+      <div class="empty">Waiting for the first transit object from demoTDM...</div>
+    </div>
+  </main>
+
+  <footer>
+    <div>Vehicle <b id="vehicle">--</b></div>
+    <div>Operator <b id="operator">--</b></div>
+    <div>Speed <b id="speed">--</b></div>
+    <div>Deviation <b id="deviation">--</b></div>
+    <div>Provider <b id="provider">--</b></div>
+    <div>TDO <b id="tdo">--</b></div>
+    <div>Polls <b id="polls">0</b></div>
+  </footer>
+
+<script>
+(function () {
+  var polls = 0, lastUpdate = null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function etaText(ms) {
+    if (ms == null) return '--';
+    var diff = ms - Date.now();
+    if (diff <= 0) return 'due';
+    var m = Math.floor(diff / 60000);
+    if (m < 60) return m + ' min';
+    return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
+    });
+  }
+
+  function render(o) {
+    var trip = o.trip || {}, veh = o.vehicle || {}, stops = trip.stops || [];
+
+    $('badge').textContent = trip.route_short_name || '--';
+    $('routeName').textContent = trip.route_long_name || 'Unknown route';
+    $('tripLabel').textContent =
+      [trip.trip_label, trip.current_trip_id].filter(Boolean).join('  -  ');
+
+    var next = stops[0];
+    $('nextName').textContent = next ? next.stop_name : 'End of line';
+    $('nextEta').textContent = next ? 'Arriving in ' + etaText(next.eta) : '';
+
+    var list = $('list');
+    if (!stops.length) {
+      list.innerHTML = '<div class="empty">No upcoming stops.</div>';
+    } else {
+      var html = '';
+      // Skip the first stop; it is shown large on the left.
+      for (var i = 1; i < stops.length && i <= 5; i++) {
+        var s = stops[i];
+        // Fall back to the scheduled time when no estimate is available.
+        var live = s.eta != null;
+        html += '<div class="row">' +
+          '<div class="rank">' + i + '</div>' +
+          '<div class="stop">' + escapeHtml(s.stop_name || '') + '</div>' +
+          (s.transfer_route_short
+            ? '<div class="xfer">xfer ' + escapeHtml(s.transfer_route_short) + '</div>'
+            : '') +
+          '<div class="eta' + (live ? '' : ' sched') + '">' +
+            etaText(live ? s.eta : s.sta) +
+          '</div>' +
+        '</div>';
+      }
+      list.innerHTML = html;
+    }
+
+    $('vehicle').textContent   = veh.vehicle_ID || '--';
+    $('operator').textContent  = veh.operator_id || '--';
+    $('speed').textContent     = veh.speed != null ? veh.speed + ' km/h' : '--';
+    $('deviation').textContent = trip.deviation != null ? trip.deviation + ' s' : '--';
+    $('provider').textContent  = o.Provider_ID || '--';
+    $('tdo').textContent       = o.TDO_Ver || '--';
+
+    if (o.Last_Update !== lastUpdate) {
+      lastUpdate = o.Last_Update;
+      $('updated').textContent = 'updated ' + new Date(o.Last_Update).toLocaleTimeString();
+    }
+    $('dot').className = 'dot live';
+    $('bridge').textContent = 'bridge: live';
+  }
+
+  function read() {
+    polls++;
+    $('polls').textContent = polls;
+
+    var api = window.SignageXTransit;
+    if (!api) {
+      $('bridge').textContent = 'bridge: MISSING';
+      $('dot').className = 'dot';
+      return;
+    }
+    var raw;
+    try { raw = api.getTransitObject(); }
+    catch (e) { $('bridge').textContent = 'bridge: error ' + e; return; }
+
+    if (!raw) {
+      $('bridge').textContent = 'bridge: ok, no data yet';
+      $('dot').className = 'dot';
+      return;
+    }
+    try { render(JSON.parse(raw)); }
+    catch (e) { $('bridge').textContent = 'bridge: bad JSON ' + e; }
+  }
+
+  // The player also pushes an event on every provider change, so a web app can be
+  // event-driven instead of polling. Both paths are exercised here.
+  window.addEventListener('signagex-transit', function (e) {
+    try { render(JSON.parse(e.detail)); } catch (err) {}
+  });
+
+  read();
+  setInterval(read, 1000);
+})();
+</script>
+</body>
+</html>

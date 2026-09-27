@@ -73,7 +73,8 @@ class CampaignScheduler(
                 return
             }
 
-            val initialValidity = restrictionEngine.isCampaignScheduled(campaign.campaign_schedule)
+            val initialValidity =
+                restrictionEngine.isCampaignScheduled(campaign.campaign_schedule, campaign.player_tags)
             val endTime = restrictionEngine.getCampaignEndTime(campaign.campaign_schedule)
 
             val monitored = MonitoredCampaign(
@@ -162,7 +163,9 @@ class CampaignScheduler(
                     }
 
                     val currentValidity = try {
-                        restrictionEngine.isCampaignScheduled(campaign.campaign_schedule)
+                        restrictionEngine.isCampaignScheduled(
+                            campaign.campaign_schedule, campaign.player_tags
+                        )
                     } catch (e: Exception) {
                         Log.e(TAG, "Error checking campaign schedule for ${campaign.campaign_id}: ${e.message}", e)
                         previousValidity

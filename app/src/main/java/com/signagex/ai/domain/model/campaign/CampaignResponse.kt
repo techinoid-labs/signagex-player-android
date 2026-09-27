@@ -26,6 +26,13 @@ data class Campaign(
     val zones: List<CampaignZone>,
     val is_paused: Boolean,
 
+    /**
+     * SGX-056: the tags the CMS has on THIS player, echoed onto every campaign so the player
+     * can answer its own `player_tag` restrictions. Gson used to drop it — the field simply
+     * was not declared — which left [RestrictionEngine] with nothing to compare against.
+     */
+    val player_tags: List<String>? = null,
+
     ) : Serializable
 
 data class Resolution(

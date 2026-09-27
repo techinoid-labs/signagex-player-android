@@ -211,6 +211,16 @@ class PlayerViewModel @Inject constructor(
 
         val data: PlayerModel = Gson().fromJson(details, PlayerModel::class.java)
 
+        // SGX-056: the engine cannot answer player_tag / player_name / player_os restrictions
+        // without knowing which screen it is. The CMS's own record (`data`) is the source of
+        // truth — the campaign payload's `player_tags` is only an echo of it, and older
+        // payloads do not carry it at all.
+        restrictionEngine.mergePlayerIdentity(
+            tags = data.data?.tags,
+            name = data.data?.name ?: data.player_name,
+            os = data.data?.osversion ?: data.platform,
+        )
+
         // Handled before the settings block on purpose: a stop response carries `settings: {}`,
         // which Gson turns into a Setting whose every field is 0/false. Applying that would
         // mute the screen and drop its brightness as though the CMS had asked for it — an
@@ -280,6 +290,14 @@ class PlayerViewModel @Inject constructor(
                 }
                 return
             }
+
+            // SGX-056: when the payload carries `player_tags` it is this screen's tag list,
+            // fresher than the cached pairing record. An absent or empty array means the
+            // publisher did not send one — NOT that the screen lost its tags — so it must
+            // never overwrite what the pairing response established.
+            campaigns.flatMap { it.player_tags.orEmpty() }.distinct()
+                .takeIf { it.isNotEmpty() }
+                ?.let { restrictionEngine.updatePlayerTags(it) }
 
             // Register all campaigns with the scheduler for monitoring
             try {
@@ -466,7 +484,8 @@ class PlayerViewModel @Inject constructor(
         }
 
         return try {
-            val isScheduled = restrictionEngine.isCampaignScheduled(campaign.campaign_schedule)
+            val isScheduled =
+                restrictionEngine.isCampaignScheduled(campaign.campaign_schedule, campaign.player_tags)
             Log.i(
                 TAG,
                 "Campaign ${campaign.campaign_id} (${campaign.campaign_name}) scheduled: $isScheduled"

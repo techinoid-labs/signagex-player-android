@@ -2,6 +2,7 @@ package com.signagex.ai.domain.model.common
 
 import com.signagex.ai.adslot.model.AdSlotPayload
 import com.signagex.ai.domain.model.campaign.CampaignZone
+import com.signagex.ai.domain.model.campaign.Restriction
 import java.io.Serializable
 
 data class Period(
@@ -112,6 +113,16 @@ data class CompositionObjectProperties(
     val remoteSrc: String? = null,
 ) : Serializable
 
+/**
+ * A media item's own schedule.
+ *
+ * SGX-056: [restrictions] used to be missing entirely, so the `restrictions` array the CMS
+ * sends on every media item was dropped at parse time and per-item scheduling did nothing.
+ * [period] is the legacy shape and is genuinely absent from current payloads — it was
+ * declared non-null, which let Gson write a null into a non-null Kotlin field.
+ */
 data class Schedule(
-    val always_play: Boolean, val period: Period,
+    val always_play: Boolean = false,
+    val period: Period? = null,
+    val restrictions: List<Restriction>? = null,
 ) : Serializable
