@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zone 2 - transparent overlay</title>
+<style>
+  /* Zone 2: completely overlaps zone 1, but paints NOTHING behind its own content,
+     so zone 1 has to remain visible through it.
+
+     The only thing that makes this work on the player side is the WebView being told
+     to use a transparent base colour - Chromium otherwise paints opaque white here and
+     hides zone 1 entirely. Do not add a background to html/body or the test is void. */
+  html, body { height: 100%; margin: 0; background: transparent; }
+  body {
+    color: #f97316;
+    font: 700 40px/1.2 Arial, sans-serif;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 40px;
+  }
+  .tag {
+    border: 3px solid #f97316;
+    border-radius: 12px;
+    padding: 16px 28px;
+    /* translucent, not opaque - proves blending rather than just stacking */
+    background: rgba(0, 0, 0, .35);
+  }
+  .sub { display: block; font-size: 20px; font-weight: 400; opacity: .8; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="tag">
+    ZONE 2 &mdash; content at BOTTOM
+    <span class="sub">transparent background, fully overlaps zone 1</span>
+  </div>
+</body>
+</html>

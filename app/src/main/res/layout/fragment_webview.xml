@@ -1,15 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    SGX-062: both backgrounds are transparent on purpose.
+
+    Zones stack on top of each other, so a web app layered over another one has to let the
+    layer below show through wherever its own page does not paint. These used to be
+    @color/blue and @color/green — debug colours from the initial commit, used nowhere else
+    in the app — which made the whole fragment opaque.
+
+    Note the WebView also needs setBackgroundColor(TRANSPARENT) in code: android:background
+    here only sets the View's drawable, which WebView does not forward to Chromium, so the
+    renderer keeps painting its default opaque white base over it. See WebViewFragment.
+-->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/blue">
+    android:background="@android:color/transparent">
 
     <WebView
         android:id="@+id/web_view"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:background="@color/green"
+        android:background="@android:color/transparent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"

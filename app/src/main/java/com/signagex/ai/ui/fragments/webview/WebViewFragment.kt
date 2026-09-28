@@ -1,5 +1,6 @@
 package com.signagex.ai.ui.fragments.webview
 
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -76,6 +77,13 @@ class WebViewFragment : BaseFragment() {
                 allowContentAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
+
+            // SGX-062: Chromium paints an opaque white base behind every page unless it is told
+            // otherwise, and it ignores the android:background drawable set in the layout. That
+            // white is what covered the zone underneath when one web app was layered over
+            // another. Setting it here routes through to the renderer, so wherever the page
+            // itself paints nothing, the zone below shows through.
+            setBackgroundColor(Color.TRANSPARENT)
 
             // SGX-060: Bound before any load so the interface exists on first page evaluation.
             addJavascriptInterface(TransitJsBridge(transitDataSource), TransitJsBridge.JS_NAME)
