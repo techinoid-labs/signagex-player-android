@@ -42,12 +42,12 @@ android {
         create("production") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://signagexai.com/v1/\"")
-            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
         }
         create("staging") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://stage.signagexai.com/v1/\"")
-            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://signagexai.com/mqtt\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
         }
 
         create("local") {
