@@ -811,6 +811,13 @@ object DownloadManagerHelper {
         }
     }
 
+    /** File names from [allUrls] not yet at their playable path, for a failure report. */
+    fun missingFileNames(context: Context, allUrls: List<String>): List<String> =
+        allUrls.map { getFileNameFromUrl(it) }.filter { fileName ->
+            val filePath = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
+            !filePath.exists() || filePath.length() == 0L
+        }
+
     sealed class DownloadStatus {
         object NOT_FOUND : DownloadStatus()
         object PENDING : DownloadStatus()

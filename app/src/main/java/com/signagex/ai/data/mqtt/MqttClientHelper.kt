@@ -222,14 +222,14 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         }
     }
 
-    fun publish(topic: String, message: String) {
+    fun publish(topic: String, message: String, retained: Boolean = true) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    true,
+                    retained,
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {

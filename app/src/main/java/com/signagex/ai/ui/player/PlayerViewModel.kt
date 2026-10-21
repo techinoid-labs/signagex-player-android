@@ -24,6 +24,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_P
 import com.signagex.ai.data.restriction.CampaignScheduler
 import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.data.service.MqttClientService
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.domain.StopReason
 import com.signagex.ai.domain.model.campaign.Campaign
@@ -288,6 +289,7 @@ class PlayerViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.e(TAG, "Error unregistering campaigns: ${e.message}", e)
                 }
+                ContentSyncAck.applied(application)
                 return
             }
 
@@ -313,6 +315,9 @@ class PlayerViewModel @Inject constructor(
             if (mediaList.isEmpty()) {
                 displayNextCampaign()
                 if (fromBroadCast) verifyWebAppUpdates(campaigns)
+                // Every file is on disk and the schedule is live. Also where a download pass
+                // ends up: DownloadFragment calls back into startSignage() when it finishes.
+                ContentSyncAck.applied(application)
             } else {
                 Log.d(TAG, "mediaList: $mediaList")
                 _uiManager.postValue(UIManager.DownloadingScreen(mediaList))

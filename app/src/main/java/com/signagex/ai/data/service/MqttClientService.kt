@@ -38,6 +38,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_C
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
 import com.signagex.ai.data.screencapture.ScreenCaptureManager
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED
@@ -93,6 +94,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private lateinit var mqttMessageManager: MqttMessageManager
     private lateinit var playerStateStore: PlayerStateStore
     private var playerStateReceiver: BroadcastReceiver? = null
+    private var contentAppliedReceiver: BroadcastReceiver? = null
 
     private var mediaProjectionApi: MediaProjectionApi? = null
 
@@ -220,6 +222,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         screenCaptureManager = ScreenCaptureManager(this)
         registerPlayerStateReceiver()
+        registerContentAppliedReceiver()
         createSession()
     }
 
@@ -240,6 +243,30 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             playerStateReceiver!!,
             IntentFilter(PlayerStateStore.ACTION_PLAYER_STATE_CHANGED),
         )
+    }
+
+    /** Publishes `content_synced` for every push the finished playback pass applied. */
+    private fun registerContentAppliedReceiver() {
+        contentAppliedReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val error = intent?.getStringExtra(ContentSyncAck.EXTRA_ERROR)
+                ContentSyncAck.drain(error).forEach { publishSyncAck(it) }
+            }
+        }
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+            contentAppliedReceiver!!,
+            IntentFilter(ContentSyncAck.ACTION_CONTENT_APPLIED),
+        )
+    }
+
+    // Never retained: the CMS keeps its playback message retained on this same topic, and a
+    // retained acknowledgement would replace it, leaving the screen nothing to play after its
+    // next reconnect.
+    private fun publishSyncAck(ack: JSONObject) {
+        val topic = mPref.getString(PREF_DEVICE_CODE)
+        if (topic.isNullOrEmpty()) return
+        Log.i(TAG, "content_synced: $ack")
+        mqttClientHelper.publish(topic, ack.toString(), retained = false)
     }
 
     private fun publishPlayerState() {
@@ -333,6 +360,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 LocalBroadcastManager.getInstance(this).unregisterReceiver(it)
             }
             playerStateReceiver = null
+            contentAppliedReceiver?.let {
+                LocalBroadcastManager.getInstance(this).unregisterReceiver(it)
+            }
+            contentAppliedReceiver = null
         } catch (e: Exception) {
             Log.i(TAG, "Error unregistering player state receiver: ${e.message}", e)
         }
@@ -375,8 +406,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private fun parseMessage(message: String) {
         try {
             val jsonObject = JSONObject(message)
+            val action = jsonObject.optString("action")
+            // Our own acknowledgement, handed back because we subscribe to this topic.
+            if (action == ContentSyncAck.ACTION) return
+            if (action == ContentSyncAck.PUBLISH_CAMPAIGN) ContentSyncAck.expect(jsonObject)
             if (jsonObject.has("action")) handleInstantActions(jsonObject)
             mqttMessageManager.parse(message)
+            if (action in ContentSyncAck.ACK_ON_RECEIPT) {
+                publishSyncAck(ContentSyncAck.build(jsonObject))
+            }
         } catch (e: Exception) {
             Log.e(TAG, "parseMessage: ", e)
         }

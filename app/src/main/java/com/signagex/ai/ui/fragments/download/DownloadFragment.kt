@@ -18,6 +18,7 @@ import androidx.fragment.app.Fragment
 import com.signagex.ai.R
 import com.signagex.ai.data.downloader.DownloadManagerHelper
 import com.signagex.ai.data.downloader.DownloadManagerHelper.DownloadStatus
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.data.state.PlayerStateStore
 import java.util.concurrent.Executors
 
@@ -243,6 +244,16 @@ class DownloadFragment : Fragment() {
         try {
             val (completed, total) = DownloadManagerHelper.getTotalProgress(appContext, allUrls)
             PlayerStateStore(appContext).onContentSynced(completed, total)
+            // A complete pass is acknowledged by startSignage() once playback starts; only a
+            // failure is reported from here, since only this pass knows which files are missing.
+            if (completed < total) {
+                val missing = DownloadManagerHelper.missingFileNames(appContext, allUrls)
+                ContentSyncAck.failed(
+                    appContext,
+                    "download failed: ${missing.firstOrNull() ?: "unknown file"} " +
+                            "(${total - completed} of $total file(s) missing)",
+                )
+            }
         } catch (e: Exception) {
             // Never let reporting break the transition to playback.
             Log.e(TAG, "Failed to record content sync timestamp", e)
