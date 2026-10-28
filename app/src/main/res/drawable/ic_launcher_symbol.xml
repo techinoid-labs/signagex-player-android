@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Symbol-only white SignageX launcher artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.34" android:scaleY="0.34" android:translateX="25.78" android:translateY="32.58">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M141.391 0L113.272 28.1195L110 31.3911C96.3316 45.0594 74.1708 45.0595 60.5025 31.3911L47.461 18.3496L42.0057 23.8049L51.6764 33.4756C67.2064 49.0056 67.2064 74.1846 51.6764 89.7146L13.8862 51.9244C6.22108 44.2867 6.20997 31.8778 13.8614 24.2264L28.1691 9.9187C34.4865 3.56958 43.0738 0 52.0303 0H141.391Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M157.807 72.6549C165.45 80.326 165.434 92.7395 157.77 100.39L143.623 114.512L138.217 119.967C135.518 122.666 131.857 124.183 128.04 124.183H29.5579L57.8262 95.8646L61.1969 92.4939C74.8653 78.8255 97.0261 78.8255 110.694 92.4939L124.331 106.131L129.786 100.675L119.421 90.3102C103.946 74.835 103.946 49.7447 119.421 34.2695L157.807 72.6549Z" />
+    </group>
+</vector>
