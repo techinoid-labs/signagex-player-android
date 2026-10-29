@@ -144,6 +144,10 @@ class PlayerActivity : AppCompatActivity() {
         playerViewModel = ViewModelProvider(this).get(PlayerViewModel::class.java)
 
         playerViewModel.uiObserver().observe(this) { uiState ->
+            if (uiState !is ApplyRotation) {
+                com.signagex.ai.data.diagnostics.IncidentReporter.campaignId =
+                    (uiState as? DisplayMedia)?.campaign?.campaign_id
+            }
             when (uiState) {
                 is ShowParingScreen -> displayFullScreenFragment(newInstance(uiState.message))
                 is StoppedScreen -> displayFullScreenFragment(

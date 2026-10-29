@@ -394,6 +394,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             Log.i(TAG, "mqtt connection build successfully.")
             logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
             subscribeToPlayerCodeTopic(topic)
+            asyncScope.launch(IO) { com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper) }
         }, onConnectionLost = { cause ->
             Log.i(TAG, "Connection lost: $cause")
             logManager.addLog("player_logs", "MQTT connection lost: $cause", com.signagex.ai.utils.LogLevel.ERROR, "")
@@ -676,6 +677,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     }
 
     private fun sendPendingLogsToMqtt(topic: String) {
+        com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper)
         val logs = logManager.retrieveLogs()
         if (logs.isNotEmpty()) logs.forEach { log -> sendLogToMqtt(topic, log) }
     }
