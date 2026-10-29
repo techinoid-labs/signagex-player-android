@@ -56,7 +56,7 @@ class LocationInfoCollector(private val context: Context) {
      * usually absent while the network provider may still hold a fix. The freshest result
      * wins, with accuracy as the tie-breaker.
      */
-    private fun onDeviceFix(): LocationFix? {
+    fun onDeviceFix(): LocationFix? {
         if (!hasLocationPermission()) {
             Log.i(TAG, "Location permission not granted — skipping on-device providers")
             return null
