@@ -18,6 +18,7 @@ import androidx.fragment.app.Fragment
 import com.signagex.ai.R
 import com.signagex.ai.data.downloader.DownloadManagerHelper
 import com.signagex.ai.data.downloader.DownloadManagerHelper.DownloadStatus
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.data.state.PlayerStateStore
 import java.util.concurrent.Executors
 
@@ -119,9 +120,10 @@ class DownloadFragment : Fragment() {
             }
         }
         
-        requireContext().registerReceiver(
-            downloadCompleteReceiver,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        androidx.core.content.ContextCompat.registerReceiver(
+            requireContext(), downloadCompleteReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED
         )
     }
 
@@ -243,6 +245,16 @@ class DownloadFragment : Fragment() {
         try {
             val (completed, total) = DownloadManagerHelper.getTotalProgress(appContext, allUrls)
             PlayerStateStore(appContext).onContentSynced(completed, total)
+            // A complete pass is acknowledged by startSignage() once playback starts; only a
+            // failure is reported from here, since only this pass knows which files are missing.
+            if (completed < total) {
+                val missing = DownloadManagerHelper.missingFileNames(appContext, allUrls)
+                ContentSyncAck.failed(
+                    appContext,
+                    "download failed: ${missing.firstOrNull() ?: "unknown file"} " +
+                            "(${total - completed} of $total file(s) missing)",
+                )
+            }
         } catch (e: Exception) {
             // Never let reporting break the transition to playback.
             Log.e(TAG, "Failed to record content sync timestamp", e)
@@ -334,41 +346,8 @@ class DownloadFragment : Fragment() {
         downloadCompleteReceiver = null
     }
 
-    fun addNewDownloads(newUrls: List<String>) {
-        val newUrlsToAdd = newUrls.filter { url ->
-            !allUrls.contains(url)
-        }
-        
-        if (newUrlsToAdd.isNotEmpty()) {
-            Log.d(TAG, "Adding ${newUrlsToAdd.size} new downloads")
-            allUrls.addAll(newUrlsToAdd)
-            totalFileCount = allUrls.size
-            
-            // Update progress display with new total
-            progressHandler.post {
-                if (isAdded && view != null) {
-                    val (completed, total) = DownloadManagerHelper.getTotalProgress(requireContext(), allUrls)
-                    updateProgressBar(completed, total)
-                }
-            }
-            
-            DownloadManagerHelper.enqueueDownloads(requireContext(), newUrlsToAdd) { completed, total ->
-                // Ensure UI updates happen on main thread
-                progressHandler.post {
-                    if (isAdded && view != null) {
-                        updateProgressBar(completed, total)
-                    }
-                }
-            }
-            
-            if (!isMonitoring) {
-                startProgressMonitoring()
-            }
-
-            // SGX-037: Reset global timeout when new downloads are added
-            startGlobalTimeout()
-        }
-    }
+    /** The fragment represents one exact set of outstanding playlist downloads. */
+    fun hasDownloads(urls: List<String>): Boolean = allUrls.toSet() == urls.toSet()
 
     companion object {
         private const val ARG_MESSAGE = "download.list"

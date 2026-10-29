@@ -43,6 +43,9 @@ abstract class BaseFragment : Fragment() {
         playlistController = controller
     }
 
+    /** The zone playing this fragment, for web apps that end their own item early. */
+    protected fun playlistController(): IPlaylistController? = playlistController
+
     fun playNextMedia() {
         media?.let { playlistController?.nextMedia() }
     }

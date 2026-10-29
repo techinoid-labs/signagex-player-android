@@ -23,6 +23,9 @@ data class ContentPlayReport(
     companion object {
         const val STATUS_COMPLETED = "completed"
         const val STATUS_FAILED = "failed"
+
+        /** Ended early on purpose by a web app (`stopThisItem` / `stopCurrentCampaign`). */
+        const val STATUS_PARTIAL = "partial"
         const val REASON_SCHEDULED = "scheduled"
         const val REASON_INTERACTIVITY = "interactivity"
     }

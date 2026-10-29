@@ -71,7 +71,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 // Trust system CAs + bundled ISRG roots so the wss:// TLS handshake works
                 // on old Android (5.x/6.x). No-op for cleartext brokers. See TlsCompat.
                 if (BROKER_URL.startsWith("wss://") || BROKER_URL.startsWith("ssl://")) {
-                    socketFactory = TlsCompat.socketFactory
+                    socketFactory = TlsCompat.mqttSocketFactory(java.net.URI(BROKER_URL).host)
                 }
 
                 // Define LWT message for when the device goes offline unexpectedly
@@ -110,7 +110,11 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
                 override fun messageArrived(topic: String?, message: MqttMessage?) {
                     val msgStr = message.toString()
-                    Log.d(TAG, "Message arrived from topic: $topic, message: $msgStr")
+                    Log.d(
+                        TAG,
+                        "Message arrived from topic: $topic, retained=${message?.isRetained}, " +
+                            "qos=${message?.qos}, duplicate=${message?.isDuplicate}, message: $msgStr"
+                    )
 
                     // SGX-031: Filter self-published messages to avoid echo loop.
                     // The app publishes to its own subscribed topic — the broker echoes it back.
@@ -191,14 +195,24 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         return isConnected
     }
 
-    fun publish(topic: String, message: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
+    /**
+     * @param retained false for one-off events (`app_event`, `player_attributes`): a retained
+     *        copy would be redelivered to every new subscriber of the topic.
+     */
+    fun publish(
+        topic: String,
+        message: String,
+        onSuccess: () -> Unit,
+        onFailed: () -> Unit,
+        retained: Boolean = true,
+    ) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    true,
+                    retained,
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {
@@ -222,14 +236,14 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         }
     }
 
-    fun publish(topic: String, message: String) {
+    fun publish(topic: String, message: String, retained: Boolean = true) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    true,
+                    retained,
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {

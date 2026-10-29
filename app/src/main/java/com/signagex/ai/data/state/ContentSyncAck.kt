@@ -1,0 +1,100 @@
+package com.signagex.ai.data.state
+
+import android.content.Context
+import android.content.Intent
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import org.json.JSONObject
+
+/**
+ * `content_synced`: tells the CMS a push has been applied, so it can show the screen as
+ * Synced / Syncing / Sync Issue. See docs/PLAYER_SYNC_CONTRACT.md on the backend.
+ *
+ * A `publish_campaign` is only applied once its files are downloaded and the new schedule
+ * is live, which happens in the player UI, long after the MQTT service received it. So the
+ * service records each push here with [expect], the UI reports the end of the pass with
+ * [applied] or [failed], and the service — the one component with a connected client and
+ * the player topic — publishes the acknowledgements, exactly like [PlayerStateStore].
+ *
+ * A pass always applies the newest playlist, so finishing one acknowledges every push still
+ * waiting, including ones a newer push superseded mid-download.
+ */
+object ContentSyncAck {
+
+    const val ACTION = "content_synced"
+
+    /** LocalBroadcast: a playback pass finished; [EXTRA_ERROR] is set when it failed. */
+    const val ACTION_CONTENT_APPLIED = "com.signagex.ai.action.CONTENT_APPLIED"
+    const val EXTRA_ERROR = "error"
+
+    /** Pushes acknowledged once their playback pass finishes. */
+    const val PUBLISH_CAMPAIGN = "publish_campaign"
+
+    /**
+     * Pushes acknowledged as soon as they are handled. This player has no removal handling
+     * of its own (a removal carries no playlist, so MqttMessageManager ignores it), so there
+     * is nothing further to wait for. Triggers are read from prefs on every use, so storing
+     * the list is what makes it active.
+     */
+    val ACK_ON_RECEIPT = setOf(
+        "remove_campaign",
+        "remove_playlist",
+        "remove_content",
+        "remove_composition",
+        "remove_web_app_instance",
+        "create_interactivity",
+    )
+
+    private const val MAX_ERROR_LENGTH = 500
+
+    private data class Push(val receivedAction: String, val syncId: String?)
+
+    private val pending = mutableListOf<Push>()
+
+    // Reported as errors; a later successful pass acknowledges them again as ok.
+    private val failedPushes = mutableListOf<Push>()
+
+    @Synchronized
+    fun expect(push: JSONObject) {
+        pending += Push(push.optString("action"), push.syncId())
+    }
+
+    fun applied(context: Context) = broadcast(context, null)
+
+    fun failed(context: Context, error: String) = broadcast(context, error)
+
+    /** The acknowledgements to publish for a finished pass. */
+    @Synchronized
+    fun drain(error: String?): List<JSONObject> {
+        val acks = if (error == null) {
+            (failedPushes + pending).map { build(it.receivedAction, it.syncId, null) }
+                .also { failedPushes.clear() }
+        } else {
+            pending.map { build(it.receivedAction, it.syncId, error) }
+                .also { failedPushes += pending }
+        }
+        pending.clear()
+        return acks
+    }
+
+    fun build(push: JSONObject): JSONObject = build(push.optString("action"), push.syncId(), null)
+
+    private fun build(receivedAction: String, syncId: String?, error: String?) =
+        JSONObject().apply {
+            put("action", ACTION)
+            // Never "online"/"offline": the CMS reads those as a heartbeat.
+            put("status", if (error == null) "ok" else "error")
+            put("received_action", receivedAction)
+            syncId?.let { put("sync_id", it) }
+            error?.let { put("error", it.take(MAX_ERROR_LENGTH)) }
+            put("sender", "android")
+        }
+
+    private fun JSONObject.syncId(): String? =
+        if (isNull("sync_id")) null else optString("sync_id").ifEmpty { null }
+
+    private fun broadcast(context: Context, error: String?) {
+        val intent = Intent(ACTION_CONTENT_APPLIED)
+        error?.let { intent.putExtra(EXTRA_ERROR, it) }
+        LocalBroadcastManager.getInstance(context).sendBroadcast(intent)
+    }
+}

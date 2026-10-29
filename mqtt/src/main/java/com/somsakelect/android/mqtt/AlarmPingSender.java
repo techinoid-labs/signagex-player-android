@@ -66,10 +66,11 @@ class AlarmPingSender implements MqttPingSender {
         String action = MqttServiceConstants.PING_SENDER
                 + comms.getClient().getClientId();
         Log.d(TAG, "Register alarmreceiver to MqttService"+ action);
-        service.registerReceiver(alarmReceiver, new IntentFilter(action));
+        androidx.core.content.ContextCompat.registerReceiver(service, alarmReceiver,
+                new IntentFilter(action), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 
         pendingIntent = PendingIntent.getBroadcast(service, 0, new Intent(
-                action), Build.VERSION.SDK_INT>=Build.VERSION_CODES.S?
+                action).setPackage(service.getPackageName()), Build.VERSION.SDK_INT>=Build.VERSION_CODES.M?
                 PendingIntent.FLAG_IMMUTABLE:PendingIntent.FLAG_UPDATE_CURRENT);
 
         schedule(comms.getKeepAlive());
@@ -104,7 +105,10 @@ class AlarmPingSender implements MqttPingSender {
         AlarmManager alarmManager = (AlarmManager) service
                 .getSystemService(Service.ALARM_SERVICE);
 
-        if(Build.VERSION.SDK_INT >= 23){
+        if (Build.VERSION.SDK_INT >= 31 && !alarmManager.canScheduleExactAlarms()) {
+            // MQTT keepalive is not an alarm-clock use case; do not require special access.
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAlarmInMilliseconds, pendingIntent);
+        } else if(Build.VERSION.SDK_INT >= 23){
             // In SDK 23 and above, dosing will prevent setExact, setExactAndAllowWhileIdle will force
             // the device to run this task whilst dosing.
             Log.d(TAG, "Alarm scheule using setExactAndAllowWhileIdle, next: " + delayInMilliseconds);

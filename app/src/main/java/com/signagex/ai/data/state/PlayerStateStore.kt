@@ -61,6 +61,8 @@ class PlayerStateStore(private val context: Context) {
          */
         private val VOLATILE_KEYS = setOf(
             "timestamp", "sent_at", "server_time", "published_at", "request_id", "message_id",
+            // A fresh id on every push once the backend enables MQTT_SYNC_ID_ENABLED.
+            "sync_id",
         )
     }
 

@@ -142,6 +142,10 @@ class PlayerActivity : AppCompatActivity() {
         playerViewModel = ViewModelProvider(this).get(PlayerViewModel::class.java)
 
         playerViewModel.uiObserver().observe(this) { uiState ->
+            if (uiState !is ApplyRotation) {
+                com.signagex.ai.data.diagnostics.IncidentReporter.campaignId =
+                    (uiState as? DisplayMedia)?.campaign?.campaign_id
+            }
             when (uiState) {
                 is ShowParingScreen -> displayFullScreenFragment(newInstance(uiState.message))
                 is StoppedScreen -> displayFullScreenFragment(
@@ -385,7 +389,7 @@ class PlayerActivity : AppCompatActivity() {
 
             for (index in campaign.zones.indices) {
                 val zone = campaign.zones[index]
-                val layout = createLayout(zone, campaign.resolution, this)
+                val layout = createLayout(zone, campaign.resolution, frameLayout)
 
                 frameLayout.addView(layout)
                 loadCompositionFragment(zone, layout.id)
@@ -393,7 +397,7 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             for (index in campaign.zones.indices) {
                 val zone = campaign.zones[index]
-                val layout = createLayout(zone, campaign.resolution, this)
+                val layout = createLayout(zone, campaign.resolution, frameLayout)
 
                 frameLayout.addView(layout)
                 loadZoneFragment(
@@ -484,10 +488,12 @@ class PlayerActivity : AppCompatActivity() {
         val existingFragment =
             supportFragmentManager.findFragmentById(R.id.frameLayout) as? DownloadFragment
 
-        if (existingFragment != null && existingFragment.isAdded) {
-            Log.d(TAG, "DownloadFragment already exists, adding new downloads")
-            existingFragment.addNewDownloads(mediaItems)
+        if (existingFragment != null && existingFragment.isAdded &&
+            existingFragment.hasDownloads(mediaItems)) {
+            return
         } else {
+            // A changed playlist gets its own progress, timeout and completion state.
+            // Downloads shared with the previous playlist remain managed in the background.
             val fragment = DownloadFragment.newInstance(mediaItems.map { it })
 
             fragment.setListener(object : OnDownloadsCompleteListener {

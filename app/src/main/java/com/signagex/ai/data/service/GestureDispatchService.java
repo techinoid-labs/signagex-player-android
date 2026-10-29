@@ -110,6 +110,10 @@ public class GestureDispatchService extends AccessibilityService {
     }
 
     public void simulateGesture(Integer x1, Integer y1, Integer x2, Integer y2, int duration) {
+        if (android.os.Build.VERSION.SDK_INT < 24) {
+            Log.w(TAG, "Accessibility gestures require Android 7 or newer");
+            return;
+        }
         GestureDescription.Builder gestureBuilder = new GestureDescription.Builder();
         if (x2 == null || y2 == null) {
             // Tap

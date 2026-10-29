@@ -38,6 +38,7 @@ import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_C
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
 import com.signagex.ai.data.screencapture.ScreenCaptureManager
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED
@@ -93,6 +94,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private lateinit var mqttMessageManager: MqttMessageManager
     private lateinit var playerStateStore: PlayerStateStore
     private var playerStateReceiver: BroadcastReceiver? = null
+    private var contentAppliedReceiver: BroadcastReceiver? = null
 
     private var mediaProjectionApi: MediaProjectionApi? = null
 
@@ -220,6 +222,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         screenCaptureManager = ScreenCaptureManager(this)
         registerPlayerStateReceiver()
+        registerContentAppliedReceiver()
         createSession()
     }
 
@@ -240,6 +243,30 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             playerStateReceiver!!,
             IntentFilter(PlayerStateStore.ACTION_PLAYER_STATE_CHANGED),
         )
+    }
+
+    /** Publishes `content_synced` for every push the finished playback pass applied. */
+    private fun registerContentAppliedReceiver() {
+        contentAppliedReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val error = intent?.getStringExtra(ContentSyncAck.EXTRA_ERROR)
+                ContentSyncAck.drain(error).forEach { publishSyncAck(it) }
+            }
+        }
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+            contentAppliedReceiver!!,
+            IntentFilter(ContentSyncAck.ACTION_CONTENT_APPLIED),
+        )
+    }
+
+    // Never retained: the CMS keeps its playback message retained on this same topic, and a
+    // retained acknowledgement would replace it, leaving the screen nothing to play after its
+    // next reconnect.
+    private fun publishSyncAck(ack: JSONObject) {
+        val topic = mPref.getString(PREF_DEVICE_CODE)
+        if (topic.isNullOrEmpty()) return
+        Log.i(TAG, "content_synced: $ack")
+        mqttClientHelper.publish(topic, ack.toString(), retained = false)
     }
 
     private fun publishPlayerState() {
@@ -333,6 +360,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 LocalBroadcastManager.getInstance(this).unregisterReceiver(it)
             }
             playerStateReceiver = null
+            contentAppliedReceiver?.let {
+                LocalBroadcastManager.getInstance(this).unregisterReceiver(it)
+            }
+            contentAppliedReceiver = null
         } catch (e: Exception) {
             Log.i(TAG, "Error unregistering player state receiver: ${e.message}", e)
         }
@@ -340,7 +371,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     // SGX-015: Remove the recursive self-start that caused MqttClientService to start itself again.
     // Only create the notification channel and call startForeground().
-    private fun startForegroundService() {
+    private fun startForegroundService(capturingScreen: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID, "SignageX.AI", IMPORTANCE_DEFAULT
@@ -355,7 +386,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             .setContentText("SignageX is running in the foreground").setSmallIcon(R.drawable.logo)
             .build()
 
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val baseType = if (Build.VERSION.SDK_INT >= 34)
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+            val projectionType = if (capturingScreen)
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+            startForeground(1, notification, baseType or projectionType)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun createMqttConnection(topic: String) {
@@ -363,6 +402,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             Log.i(TAG, "mqtt connection build successfully.")
             logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
             subscribeToPlayerCodeTopic(topic)
+            asyncScope.launch(IO) { com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper) }
         }, onConnectionLost = { cause ->
             Log.i(TAG, "Connection lost: $cause")
             logManager.addLog("player_logs", "MQTT connection lost: $cause", com.signagex.ai.utils.LogLevel.ERROR, "")
@@ -375,8 +415,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private fun parseMessage(message: String) {
         try {
             val jsonObject = JSONObject(message)
+            val action = jsonObject.optString("action")
+            // Our own acknowledgement, handed back because we subscribe to this topic.
+            if (action == ContentSyncAck.ACTION) return
+            if (action == ContentSyncAck.PUBLISH_CAMPAIGN) ContentSyncAck.expect(jsonObject)
             if (jsonObject.has("action")) handleInstantActions(jsonObject)
             mqttMessageManager.parse(message)
+            if (action in ContentSyncAck.ACK_ON_RECEIPT) {
+                publishSyncAck(ContentSyncAck.build(jsonObject))
+            }
         } catch (e: Exception) {
             Log.e(TAG, "parseMessage: ", e)
         }
@@ -526,6 +573,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             remoteViewJob = null
             mediaProjectionApi?.stop()
 
+            // Android 14+ requires the projection type only after user consent.
+            startForegroundService(capturingScreen = true)
             mediaProjectionApi = MediaProjectionApi(this, data, result_code)
             mediaProjectionApi?.setNewScreenListener(this)
             mediaProjectionApi?.start()
@@ -638,6 +687,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     }
 
     private fun sendPendingLogsToMqtt(topic: String) {
+        com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper)
         val logs = logManager.retrieveLogs()
         if (logs.isNotEmpty()) logs.forEach { log -> sendLogToMqtt(topic, log) }
     }

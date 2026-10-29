@@ -15,7 +15,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.signagex.ai.R
@@ -48,7 +47,6 @@ class LandingActivity : AppCompatActivity() {
         setFullScreenMode()
     }
 
-    @RequiresApi(Build.VERSION_CODES.M)
     override fun onResume() {
         super.onResume()
 
@@ -132,7 +130,7 @@ class LandingActivity : AppCompatActivity() {
      * the user would stack a new dialog on top of the old one on every resume.
      */
     private fun overlayPermissionPopup() {
-        if (hasOverlayPermission(this)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || hasOverlayPermission(this)) return
         if (overlayDialog?.isShowing == true) return
 
         runOnUiThread {
@@ -156,7 +154,7 @@ class LandingActivity : AppCompatActivity() {
     }
 
     private fun openOverlaySettings() {
-        if (hasOverlayPermission(this)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || hasOverlayPermission(this)) return
 
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
         intent.data = Uri.parse("package:$packageName")
@@ -185,15 +183,22 @@ class LandingActivity : AppCompatActivity() {
         runOnUiThread(Runnable {
             val dialog = AlertDialog.Builder(this).apply {
                 setTitle("Accessibility Permission")
-                setMessage("Please allow the app to capture screenshot, If you cancel you will not use screenshots feature.")
+                setMessage("Allow accessibility for remote-control and screenshot features, or continue to playback without it.")
                 setPositiveButton("Allow") { dialog, _ ->
                     dialog.dismiss()
                     val intent = Intent(ACTION_ACCESSIBILITY_SETTINGS)
                     try {
                         startActivityForResult(intent, 0)
-                    } catch (e: Exception) {
+                    } catch (e: ActivityNotFoundException) {
+                        Log.w("LandingActivity", "Accessibility settings unavailable; continuing playback", e)
+                        openMainActivity()
                     }
                 }
+                setNegativeButton("Continue playback") { dialog, _ ->
+                    dialog.dismiss()
+                    openMainActivity()
+                }
+                setOnCancelListener { openMainActivity() }
             }.create()
             dialog.show()
 

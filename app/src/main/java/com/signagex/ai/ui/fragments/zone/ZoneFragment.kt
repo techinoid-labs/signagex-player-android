@@ -10,6 +10,7 @@ import androidx.fragment.app.Fragment
 import androidx.core.view.doOnLayout
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.FragmentFactory.MEDIA_TYPE_CAMPAIGN
 import com.signagex.ai.FragmentFactory.NESTED_CAMPAIGN
@@ -28,6 +29,7 @@ import com.signagex.ai.playlist.IPlaylistController
 import com.signagex.ai.playlist.MediaPlaylist
 import com.signagex.ai.playlist.ZoneManager.nestedFrameLayout
 import com.signagex.ai.ui.fragments.BaseFragment
+import com.signagex.ai.ui.player.PlayerViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +58,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     private var durationJob: Job? = null
     private var contentPopHeartbeatJob: Job? = null
+
+    /** A web app's pending `stopThisItem`; dropped as soon as the zone moves on by itself. */
+    private var stopRequestJob: Job? = null
     private lateinit var mParentCampaign: CampaignZone
     private var layoutCampaignId: String? = null
     private var pendingAdPlay: ResolvedAdPlay? = null
@@ -88,6 +93,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         super.onStop()
         durationJob?.cancel()
         contentPopHeartbeatJob?.cancel()
+        stopRequestJob?.cancel()
         removeAllFragments(childFragmentManager)
     }
 
@@ -96,6 +102,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
         durationJob = null
         contentPopHeartbeatJob?.cancel()
         contentPopHeartbeatJob = null
+        stopRequestJob?.cancel()
+        stopRequestJob = null
         pendingAdPlay = null
         // Report whatever was in-flight rather than silently discarding it.
         finalizeContentPlay()
@@ -118,6 +126,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     private fun playNextMedia(parentCampaign: CampaignZone) {
         Log.d(TAG, "playNextMedia function ${parentCampaign.id}")
+        stopRequestJob?.cancel()
+        stopRequestJob = null
 
         val playlistSize = mMediaPlaylist.getMediaItemSize()
         if (playlistSize == 0) {
@@ -497,12 +507,64 @@ class ZoneFragment : Fragment(), IPlaylistController {
     }
 
     /**
+     * `signage.stopThisItem()` from the web app on screen in this zone.
+     *
+     * The normal duration timer keeps running, so whichever comes first ends the item: this
+     * request [delayMs] from now, or the item's own end (which cancels the request in
+     * [playNextMedia]). The web app stays on screen until the next item replaces it, so there
+     * is no blank frame in between.
+     */
+    override fun stopCurrentItem(delayMs: Long, stopParentCampaign: Boolean, partialPlayback: Boolean) {
+        if (view == null || !::mParentCampaign.isInitialized) return
+        val parentCampaign = mParentCampaign
+        stopRequestJob?.cancel()
+        stopRequestJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(delayMs)
+            Log.i(
+                TAG,
+                "web app ended its item in zone ${parentCampaign.id} " +
+                    "(campaign=$stopParentCampaign, partial=$partialPlayback)",
+            )
+            if (stopParentCampaign) {
+                // The whole layout is about to be rebuilt; PoP is finalised when this zone
+                // is destroyed, so only the status needs setting here.
+                if (partialPlayback) pendingContentTracker?.partial = true
+                requestCampaignStop()
+                return@launch
+            }
+            durationJob?.cancel()
+            contentPopHeartbeatJob?.cancel()
+            if (partialPlayback) pendingContentTracker?.partial = true
+            pendingAdPlay?.let { proofOfPlayRepository.recordCompletedPlay(it) }
+            pendingAdPlay = null
+            finalizeContentPlay()
+            playNextMedia(parentCampaign)
+        }
+    }
+
+    /** `signage.stopCurrentCampaign()`: always reported as a partial play. */
+    override fun stopCurrentCampaign() {
+        pendingContentTracker?.partial = true
+        requestCampaignStop()
+    }
+
+    private fun requestCampaignStop() {
+        val ctx = context ?: return
+        LocalBroadcastManager.getInstance(ctx)
+            .sendBroadcast(android.content.Intent(PlayerViewModel.STOP_CURRENT_CAMPAIGN))
+    }
+
+    /**
      * Finalizes and reports the current content play (if any) as completed.
      * Called before transitioning to the next content item.
      */
     private fun finalizeContentPlay() {
         pendingContentTracker?.let { tracker ->
-            contentProofOfPlayPublisher.reportCompletedPlay(tracker)
+            if (tracker.partial) {
+                contentProofOfPlayPublisher.reportPartialPlay(tracker)
+            } else {
+                contentProofOfPlayPublisher.reportCompletedPlay(tracker)
+            }
             Log.d(TAG, "record media proof-of-play ${tracker.mediaItem.item_id}")
             pendingContentTracker = null
         }

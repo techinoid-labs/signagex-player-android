@@ -32,6 +32,7 @@ public class MediaProjectionApi extends ScreenProjection {
     private OrientationChangeCallback mOrientationChangeCallback;
     private final Context mContext;
     private boolean isActive = false;
+    private final MediaProjectionStopCallback projectionCallback = new MediaProjectionStopCallback();
 
     private IScreenCapture iScreenCapture;
 
@@ -153,9 +154,6 @@ public class MediaProjectionApi extends ScreenProjection {
 
             if (rotation != mRotation) {
 
-                if (mVirtualDisplay != null) mVirtualDisplay.release();
-                if (mImageReader != null) mImageReader.setOnImageAvailableListener(null, null);
-
                 mRotation = rotation;
                 createVirtualDisplay();
             }
@@ -167,8 +165,8 @@ public class MediaProjectionApi extends ScreenProjection {
         public void onStop() {
             getHandler().post(() -> {
 
-                if (mVirtualDisplay != null) mVirtualDisplay.release();
-                if (mImageReader != null) mImageReader.setOnImageAvailableListener(null, null);
+                if (mVirtualDisplay != null) { mVirtualDisplay.release(); mVirtualDisplay = null; }
+                if (mImageReader != null) { mImageReader.setOnImageAvailableListener(null, null); mImageReader.close(); mImageReader = null; }
                 if (mOrientationChangeCallback != null) mOrientationChangeCallback.disable();
 
                 mMediaProjection.unregisterCallback(MediaProjectionStopCallback.this);
@@ -181,6 +179,7 @@ public class MediaProjectionApi extends ScreenProjection {
         WindowManager windowManager = (WindowManager) mContext.getSystemService(Context.WINDOW_SERVICE);
         mDisplay = windowManager.getDefaultDisplay();
 
+        mMediaProjection.registerCallback(projectionCallback, getHandler());
         createVirtualDisplay();
         mOrientationChangeCallback = new OrientationChangeCallback(mContext);
 
@@ -188,7 +187,7 @@ public class MediaProjectionApi extends ScreenProjection {
             mOrientationChangeCallback.enable();
         }
 
-        mMediaProjection.registerCallback(new MediaProjectionStopCallback(), getHandler());
+
 
         isActive = true;
     }
@@ -199,12 +198,12 @@ public class MediaProjectionApi extends ScreenProjection {
 
     private void stopProjection() {
         if (getHandler() != null) getHandler().post(() -> {
-            if (mVirtualDisplay != null) mVirtualDisplay.release();
-            if (mImageReader != null) mImageReader.setOnImageAvailableListener(null, null);
+            if (mVirtualDisplay != null) { mVirtualDisplay.release(); mVirtualDisplay = null; }
+            if (mImageReader != null) { mImageReader.setOnImageAvailableListener(null, null); mImageReader.close(); mImageReader = null; }
             if (mOrientationChangeCallback != null) mOrientationChangeCallback.disable();
 
             if (mMediaProjection != null) {
-                mMediaProjection.unregisterCallback(new MediaProjectionStopCallback());
+                mMediaProjection.unregisterCallback(projectionCallback);
                 mMediaProjection.stop();
             }
         });
@@ -217,11 +216,21 @@ public class MediaProjectionApi extends ScreenProjection {
         mWidth = Resources.getSystem().getDisplayMetrics().widthPixels;
         mHeight = Resources.getSystem().getDisplayMetrics().heightPixels;
 
+        ImageReader oldReader = mImageReader;
         mImageReader = ImageReader.newInstance(mWidth, mHeight, PixelFormat.RGBA_8888, 2);
-        mVirtualDisplay = mMediaProjection.createVirtualDisplay(
-                SCREEN_CAP_TAG, mWidth, mHeight, mDensity,
-                getVirtualDisplayFlags(), mImageReader.getSurface(), null, getHandler()
-        );
+        if (mVirtualDisplay == null) {
+            mVirtualDisplay = mMediaProjection.createVirtualDisplay(
+                    SCREEN_CAP_TAG, mWidth, mHeight, mDensity,
+                    getVirtualDisplayFlags(), mImageReader.getSurface(), null, getHandler());
+        } else {
+            // Android 14+ permits only one virtual display per consent token.
+            mVirtualDisplay.resize(mWidth, mHeight, mDensity);
+            mVirtualDisplay.setSurface(mImageReader.getSurface());
+        }
+        if (oldReader != null) {
+            oldReader.setOnImageAvailableListener(null, null);
+            oldReader.close();
+        }
 
         mImageReader.setOnImageAvailableListener(new ImageAvailableListener(), getHandler());
 

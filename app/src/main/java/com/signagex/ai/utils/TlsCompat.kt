@@ -91,6 +91,38 @@ object TlsCompat {
         }.socketFactory
     }
 
+    /**
+     * Paho creates an unconnected socket, then connects it by address. Android 5/6
+     * does not infer SNI in that path, so a shared TLS proxy returns its default
+     * certificate instead of the broker's certificate. Set the configured DNS name
+     * before the handshake; certificate and hostname validation remain enabled.
+     */
+    fun mqttSocketFactory(host: String): SSLSocketFactory {
+        if (android.os.Build.VERSION.SDK_INT >= 24) return socketFactory
+        val delegate = socketFactory
+        @Suppress("DEPRECATION")
+        val sni = android.net.SSLCertificateSocketFactory.getDefault(0)
+                as android.net.SSLCertificateSocketFactory
+        return object : SSLSocketFactory() {
+            private fun configure(socket: java.net.Socket): java.net.Socket {
+                sni.setHostname(socket, host)
+                return socket
+            }
+            override fun getDefaultCipherSuites() = delegate.defaultCipherSuites
+            override fun getSupportedCipherSuites() = delegate.supportedCipherSuites
+            override fun createSocket() = configure(delegate.createSocket())
+            override fun createSocket(s: java.net.Socket, h: String, p: Int, close: Boolean) =
+                configure(delegate.createSocket(s, h, p, close))
+            override fun createSocket(h: String, p: Int) = configure(delegate.createSocket(h, p))
+            override fun createSocket(h: String, p: Int, local: java.net.InetAddress, lp: Int) =
+                configure(delegate.createSocket(h, p, local, lp))
+            override fun createSocket(h: java.net.InetAddress, p: Int) =
+                configure(delegate.createSocket(h, p))
+            override fun createSocket(h: java.net.InetAddress, p: Int, local: java.net.InetAddress, lp: Int) =
+                configure(delegate.createSocket(h, p, local, lp))
+        }
+    }
+
     private fun defaultTrustManager(keyStore: KeyStore?): X509TrustManager {
         val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         tmf.init(keyStore)

@@ -13,7 +13,10 @@ class ContentPlayTracker(
     val mediaItem: MediaItem,
     val playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
 ) {
-    private val startTimeMs: Long = System.currentTimeMillis()
+    val startTimeMs: Long = System.currentTimeMillis()
+
+    /** Set when a web app ended this play early and asked for it to be reported as partial. */
+    var partial: Boolean = false
 
     /**
      * Returns the wall-clock seconds this content was displayed.
