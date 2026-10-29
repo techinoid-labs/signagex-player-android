@@ -341,18 +341,19 @@ object PlayerSettings {
     }
 
     fun checkAndRequestWriteSettingsPermission(context: Context): Boolean {
-        if (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Settings.System.canWrite(context)
-            } else {
-                true
-            }
-        ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(context)) {
             return true
         } else {
             val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
             intent.data = Uri.parse("package:" + context.packageName)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            try {
+                context.startActivity(intent)
+            } catch (e: android.content.ActivityNotFoundException) {
+                Log.w(TAG, "System settings permission screen unavailable; continuing playback", e)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "System settings permission screen restricted; continuing playback", e)
+            }
             return false
         }
     }
@@ -522,8 +523,8 @@ object PlayerSettings {
 
 
     fun isConnectedToPower(context: Context): Boolean {
-        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        val status = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)
+        val battery = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
     }
 

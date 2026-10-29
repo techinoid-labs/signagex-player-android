@@ -71,7 +71,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 // Trust system CAs + bundled ISRG roots so the wss:// TLS handshake works
                 // on old Android (5.x/6.x). No-op for cleartext brokers. See TlsCompat.
                 if (BROKER_URL.startsWith("wss://") || BROKER_URL.startsWith("ssl://")) {
-                    socketFactory = TlsCompat.socketFactory
+                    socketFactory = TlsCompat.mqttSocketFactory(java.net.URI(BROKER_URL).host)
                 }
 
                 // Define LWT message for when the device goes offline unexpectedly

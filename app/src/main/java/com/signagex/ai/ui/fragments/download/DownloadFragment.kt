@@ -120,9 +120,10 @@ class DownloadFragment : Fragment() {
             }
         }
         
-        requireContext().registerReceiver(
-            downloadCompleteReceiver,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        androidx.core.content.ContextCompat.registerReceiver(
+            requireContext(), downloadCompleteReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED
         )
     }
 

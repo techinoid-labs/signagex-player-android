@@ -56,6 +56,7 @@ class NetworkInfoCollector(private val context: Context) {
         }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.M)
     private fun getNetworkNameModern(connectivityManager: ConnectivityManager): String? {
         val network = connectivityManager.activeNetwork ?: return null
         val networkCapabilities = connectivityManager.getNetworkCapabilities(network) ?: return null

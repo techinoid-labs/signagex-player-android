@@ -24,10 +24,10 @@ android {
 
     defaultConfig {
         applicationId = "com.signagex.ai"
-        minSdk = 22
+        minSdk = 21
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.2"
+        versionCode = 3
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -114,6 +114,10 @@ android {
 
     lint {
         baseline = file("lint-baseline.xml")
+        if (providers.gradleProperty("compatibilityAudit").orNull == "true") {
+            baseline = null
+            checkOnly += setOf("NewApi", "InlinedApi", "ObsoleteSdkInt", "MissingPermission", "ForegroundServicePermission", "UnspecifiedRegisterReceiverFlag", "UnsafeImplicitIntentLaunch")
+        }
     }
 }
 

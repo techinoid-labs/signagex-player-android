@@ -371,7 +371,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     // SGX-015: Remove the recursive self-start that caused MqttClientService to start itself again.
     // Only create the notification channel and call startForeground().
-    private fun startForegroundService() {
+    private fun startForegroundService(capturingScreen: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID, "SignageX.AI", IMPORTANCE_DEFAULT
@@ -386,7 +386,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             .setContentText("SignageX is running in the foreground").setSmallIcon(R.drawable.logo)
             .build()
 
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val baseType = if (Build.VERSION.SDK_INT >= 34)
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+            val projectionType = if (capturingScreen)
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+            startForeground(1, notification, baseType or projectionType)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun createMqttConnection(topic: String) {
@@ -565,6 +573,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             remoteViewJob = null
             mediaProjectionApi?.stop()
 
+            // Android 14+ requires the projection type only after user consent.
+            startForegroundService(capturingScreen = true)
             mediaProjectionApi = MediaProjectionApi(this, data, result_code)
             mediaProjectionApi?.setNewScreenListener(this)
             mediaProjectionApi?.start()

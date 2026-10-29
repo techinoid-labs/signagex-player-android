@@ -278,7 +278,7 @@ object DownloadManagerHelper {
         downloadId: Long,
         bytesDownloaded: Long,
     ): Boolean {
-        val lastBytes = lastBytesMap.getOrDefault(downloadId, 0L)
+        val lastBytes = (lastBytesMap[downloadId] ?: 0L)
         if (bytesDownloaded > lastBytes) {
             // Progress is being made — update tracking
             lastBytesMap[downloadId] = bytesDownloaded
@@ -286,7 +286,7 @@ object DownloadManagerHelper {
             return false
         }
 
-        val lastTime = lastProgressTime.getOrDefault(downloadId, System.currentTimeMillis())
+        val lastTime = (lastProgressTime[downloadId] ?: System.currentTimeMillis())
         val stallDuration = System.currentTimeMillis() - lastTime
         if (stallDuration <= STALL_TIMEOUT_MS) return false
 
@@ -301,7 +301,7 @@ object DownloadManagerHelper {
         partFile(context, url).delete()
         cleanupDownloadTracking(url, downloadId)
 
-        val retries = retryCounts.getOrDefault(url, 0)
+        val retries = (retryCounts[url] ?: 0)
         if (retries < MAX_RETRIES) {
             retryCounts[url] = retries + 1
             pendingRetryUrls[url] = true
@@ -347,7 +347,7 @@ object DownloadManagerHelper {
                         } else {
                             // Treated as a failure so the existing retry path re-fetches it
                             // instead of leaving a hole in the campaign.
-                            val retries = retryCounts.getOrDefault(url, 0)
+                            val retries = (retryCounts[url] ?: 0)
                             if (retries < MAX_RETRIES) {
                                 retryCounts[url] = retries + 1
                                 pendingRetryUrls[url] = true
@@ -362,7 +362,7 @@ object DownloadManagerHelper {
                         cleanupDownloadTracking(url, downloadId)
 
                         // SGX-037: Auto-retry failed downloads
-                        val retries = retryCounts.getOrDefault(url, 0)
+                        val retries = (retryCounts[url] ?: 0)
                         if (retries < MAX_RETRIES) {
                             retryCounts[url] = retries + 1
                             Log.i(TAG, "Scheduling retry ${retries + 1}/$MAX_RETRIES for: ${getFileNameFromUrl(url)}")
@@ -712,7 +712,7 @@ object DownloadManagerHelper {
         Log.i(TAG, "Retrying ${urlsToRetry.size} failed downloads")
 
         urlsToRetry.forEach { url ->
-            val retries = retryCounts.getOrDefault(url, 0)
+            val retries = (retryCounts[url] ?: 0)
             if (retries <= MAX_RETRIES) {
                 Log.i(TAG, "Retrying download (attempt $retries/$MAX_RETRIES): ${getFileNameFromUrl(url)}")
 
@@ -805,7 +805,7 @@ object DownloadManagerHelper {
             val notOnDisk = !filePath.exists() || filePath.length() == 0L
             val notPending = !pendingDownloads.containsKey(url)
             val notRetrying = !pendingRetryUrls.containsKey(url)
-            val exhaustedRetries = (retryCounts.getOrDefault(url, 0) >= MAX_RETRIES)
+            val exhaustedRetries = ((retryCounts[url] ?: 0) >= MAX_RETRIES)
 
             notOnDisk && notPending && notRetrying && exhaustedRetries
         }
