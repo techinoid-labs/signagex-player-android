@@ -9,7 +9,7 @@ import com.signagex.ai.data.model.LayoutDetails
 import com.signagex.ai.data.model.Position
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
-import com.signagex.ai.utils.ScreenUtils
+import androidx.core.view.doOnLayout
 import kotlin.math.roundToInt
 
 object ZoneManager {
@@ -117,16 +117,25 @@ object ZoneManager {
         return frameLayout
     }
 
-    fun createLayout(zone: CampaignZone, campaignRes: Resolution, context: Context): FrameLayout {
+    fun createLayout(zone: CampaignZone, campaignRes: Resolution, container: FrameLayout): FrameLayout {
         val position = Position(zone.x, zone.y, zone.width, zone.height)
-
-        val screenDimens = ScreenUtils.getDeviceResolution(context)
-        val zoneReso = Resolution(campaignRes.width, campaignRes.height)
-
-        val screenResolution = Resolution(screenDimens.first, screenDimens.second)
-
-        val layoutDetails = LayoutDetails(position, zoneReso, context, screenResolution)
-        return createFrameLayout(layoutDetails)
+        val layout = createFrameLayout(
+            LayoutDetails(position, campaignRes, container.context, Resolution(container.width, container.height))
+        )
+        // Display.getMetrics excludes system bars even when the player is immersive.
+        // Scale against the measured playback container, including on the first layout.
+        container.doOnLayout {
+            val widthScale = container.width.toFloat() / campaignRes.width
+            val heightScale = container.height.toFloat() / campaignRes.height
+            layout.layoutParams = FrameLayout.LayoutParams(
+                (zone.width * widthScale).roundToInt(),
+                (zone.height * heightScale).roundToInt()
+            )
+            layout.x = (zone.x * widthScale).roundToInt().toFloat()
+            layout.y = (zone.y * heightScale).roundToInt().toFloat()
+            Log.d(TAG, "Playback container=${container.width}x${container.height}, zone=${layout.layoutParams.width}x${layout.layoutParams.height}")
+        }
+        return layout
     }
 
     private fun getColor(): String {

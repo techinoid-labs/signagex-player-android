@@ -387,7 +387,7 @@ class PlayerActivity : AppCompatActivity() {
 
             for (index in campaign.zones.indices) {
                 val zone = campaign.zones[index]
-                val layout = createLayout(zone, campaign.resolution, this)
+                val layout = createLayout(zone, campaign.resolution, frameLayout)
 
                 frameLayout.addView(layout)
                 loadCompositionFragment(zone, layout.id)
@@ -395,7 +395,7 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             for (index in campaign.zones.indices) {
                 val zone = campaign.zones[index]
-                val layout = createLayout(zone, campaign.resolution, this)
+                val layout = createLayout(zone, campaign.resolution, frameLayout)
 
                 frameLayout.addView(layout)
                 loadZoneFragment(
