@@ -33,6 +33,9 @@ data class Campaign(
      */
     val player_tags: List<String>? = null,
 
+    /** The campaign's own tags, for `playbackInfo().campaign.tags` in web apps. */
+    val campaign_tags: List<String>? = null,
+
     ) : Serializable
 
 data class Resolution(

@@ -46,6 +46,15 @@ class ContentProofOfPlayPublisher @Inject constructor(
     }
 
     /**
+     * Reports a content play a web app cut short (`status: "partial"`).
+     * Silently skips ad-slot content.
+     */
+    fun reportPartialPlay(tracker: ContentPlayTracker) {
+        if (isAdSlot(tracker)) return
+        recordPlay(tracker, ContentPlayReport.STATUS_PARTIAL)
+    }
+
+    /**
      * Reports a failed content play.
      * Silently skips ad-slot content.
      */

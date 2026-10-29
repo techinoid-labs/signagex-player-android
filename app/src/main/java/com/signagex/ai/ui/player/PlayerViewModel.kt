@@ -60,6 +60,10 @@ class PlayerViewModel @Inject constructor(
         const val MQTT_MESSAGE_RECEIVED = "mqtt.message.received"
         const val MQTT_MESSAGE_RECEIVED_DELETE_PLAYER = "mqtt.message.received.delete.player"
         const val TOUCH_INTERACTIVITY = "com.signagex.TOUCH_INTERACTIVITY"
+
+        /** A web app ended the current campaign (`signage.stopCurrentCampaign`). */
+        const val STOP_CURRENT_CAMPAIGN = "com.signagex.STOP_CURRENT_CAMPAIGN"
+        private const val APP_CAMPAIGN_STOP_DEBOUNCE_MS = 1_000L
     }
 
     sealed class UIManager {
@@ -372,6 +376,8 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private var lastAppCampaignStopAt = 0L
+
     private inner class AppReceiver : BroadcastReceiver() {
         override fun onReceive(p0: Context?, p1: Intent?) {
             when (p1?.action) {
@@ -390,6 +396,18 @@ class PlayerViewModel @Inject constructor(
                     if (!keypress.isNullOrEmpty()) {
                         handleKeypress(keypress, interactivityID)
                     }
+                }
+
+                STOP_CURRENT_CAMPAIGN -> {
+                    // startSession() re-registers this receiver on every onResume, so one
+                    // broadcast can arrive more than once; a second delivery would skip a
+                    // whole campaign.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastAppCampaignStopAt < APP_CAMPAIGN_STOP_DEBOUNCE_MS) return
+                    lastAppCampaignStopAt = now
+                    Log.i(TAG, "web app ended campaign $currentPlayingCampaignId — moving on")
+                    stopCurrentCampaignGracefully()
+                    displayNextCampaign()
                 }
 
                 MQTT_MESSAGE_RECEIVED_DELETE_PLAYER -> {
@@ -417,6 +435,7 @@ class PlayerViewModel @Inject constructor(
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
         intentFilter.addAction(TOUCH_INTERACTIVITY)
+        intentFilter.addAction(STOP_CURRENT_CAMPAIGN)
         getInstance(application).registerReceiver(appReceiver, intentFilter)
 
         val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)

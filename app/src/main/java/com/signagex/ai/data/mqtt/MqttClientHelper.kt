@@ -191,14 +191,24 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         return isConnected
     }
 
-    fun publish(topic: String, message: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
+    /**
+     * @param retained false for one-off events (`app_event`, `player_attributes`): a retained
+     *        copy would be redelivered to every new subscriber of the topic.
+     */
+    fun publish(
+        topic: String,
+        message: String,
+        onSuccess: () -> Unit,
+        onFailed: () -> Unit,
+        retained: Boolean = true,
+    ) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    true,
+                    retained,
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {

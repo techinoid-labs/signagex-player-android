@@ -1,6 +1,8 @@
 package com.signagex.ai.ui.fragments.webview
 
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +16,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.R
+import com.signagex.ai.data.appsdk.AppSdkController
+import com.signagex.ai.data.appsdk.SignageXHost
 import com.signagex.ai.data.transit.TransitDataSource
 import com.signagex.ai.data.transit.TransitJsBridge
 import com.signagex.ai.ui.fragments.BaseFragment
@@ -21,6 +25,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import com.signagex.ai.utils.FileUtils.getFilePath
 import org.json.JSONObject
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @AndroidEntryPoint
 class WebViewFragment : BaseFragment() {
@@ -33,6 +38,24 @@ class WebViewFragment : BaseFragment() {
     lateinit var transitDataSource: TransitDataSource
 
     private val transitListener = TransitDataSource.Listener { json -> publishTransitObject(json) }
+
+    // Web app JavaScript API (`window.signage`): the native host the SDK in the page talks to.
+    // Only web app pages get one — never URL content shown as media.
+    @Inject
+    lateinit var appSdkController: AppSdkController
+
+    private var sdkHost: SignageXHost? = null
+
+    /** What the page may ask of its own item; carried out by the zone playing it. */
+    private val sdkItemControl = object : SignageXHost.ItemControl {
+        override fun stopThisItem(delayMs: Long, stopParentCampaign: Boolean, partialPlayback: Boolean) {
+            playlistController()?.stopCurrentItem(delayMs, stopParentCampaign, partialPlayback)
+        }
+
+        override fun stopCurrentCampaign() {
+            playlistController()?.stopCurrentCampaign()
+        }
+    }
 
     // SGX-049: Retry loading if page renders blank (contentHeight == 0)
     private var loadRetryCount = 0
@@ -65,6 +88,7 @@ class WebViewFragment : BaseFragment() {
         super.onDestroyView()
         handler.removeCallbacksAndMessages(null)
         stopTransitListening()
+        releaseSdkHost()
         releaseWebViewResources()
     }
 
@@ -88,10 +112,22 @@ class WebViewFragment : BaseFragment() {
             // SGX-060: Bound before any load so the interface exists on first page evaluation.
             addJavascriptInterface(TransitJsBridge(transitDataSource), TransitJsBridge.JS_NAME)
 
+            // Likewise bound before the first load, so the SDK finds it when the page starts.
+            attachSdkHost(this)
+
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    // The interface survives navigation, so re-decide on every page.
+                    sdkHost?.pageAllowed = isWebAppPage(url)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     Log.d(TAG, "Navigating to URL: $url")
+                    // Runs before the page leaves, unlike onPageStarted, so the next page can
+                    // never reach the bridge while the flag still says the web app is showing.
+                    sdkHost?.pageAllowed = isWebAppPage(url)
                     return false
                 }
 
@@ -167,6 +203,10 @@ class WebViewFragment : BaseFragment() {
 
             if (urlToLoad != null) {
                 currentUrl = urlToLoad
+                // The SDK calls hello() synchronously while the page is still parsing, which
+                // can be before onPageStarted reaches this thread. Allow the page up front,
+                // since this is the exact URL being loaded.
+                sdkHost?.pageAllowed = isWebAppPage(urlToLoad)
                 loadRetryCount = 0
                 Log.d(TAG, "Loading URL: $urlToLoad")
                 webView?.loadUrl(urlToLoad)
@@ -211,6 +251,60 @@ class WebViewFragment : BaseFragment() {
             runCatching { wv.evaluateJavascript(script, null) }
                 .onFailure { Log.w(TAG, "Failed to deliver transit object to WebView", it) }
         }
+    }
+
+    /**
+     * Binds [SignageXHost] when this fragment shows a web app instance. The SDK already inside
+     * the page finds it, says hello and gets the welcome; a page with no host runs standalone
+     * exactly as before.
+     */
+    private fun attachSdkHost(webView: WebView) {
+        val mediaData = media ?: return
+        if (mediaData.mediaType != FragmentFactory.WEB_APP_INSTANCE) return
+        val instanceId = SignageXHost.instanceIdFrom(mediaData.mediaUrl)
+        if (instanceId == null) {
+            Log.w(TAG, "web app URL has no instance id, JS API disabled: ${mediaData.mediaUrl}")
+            return
+        }
+
+        val host = SignageXHost(webView, instanceId, appSdkController, sdkItemControl)
+        host.playbackInfo = appSdkController.playbackInfo(
+            media = mediaData,
+            campaign = mPlaylist.getCurrentCampaign(),
+            startedAtMs = System.currentTimeMillis(),
+        )
+        webView.addJavascriptInterface(host, SignageXHost.JS_NAME)
+        appSdkController.register(host)
+        sdkHost = host
+
+        // The zone size in CSS pixels, which for a WebView without a wide viewport is dp.
+        webView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val density = v.resources.displayMetrics.density
+            val size = Pair((v.width / density).roundToInt(), (v.height / density).roundToInt())
+            if (size.first <= 0 || size.second <= 0 || size == host.size) return@addOnLayoutChangeListener
+            host.size = size
+            appSdkController.onSizeChanged(host)
+        }
+    }
+
+    /**
+     * True for the web app page this fragment loaded: the cached file, or the instance's own
+     * page on the API when it was not cached.
+     */
+    private fun isWebAppPage(url: String?): Boolean {
+        val host = sdkHost ?: return false
+        if (url == null) return false
+        fun normalize(u: String) = Uri.decode(u.substringBefore('#'))
+        val loaded = currentUrl
+        if (loaded != null && normalize(url) == normalize(loaded)) return true
+        return url.startsWith("http") && SignageXHost.instanceIdFrom(url) == host.instanceId
+    }
+
+    private fun releaseSdkHost() {
+        val host = sdkHost ?: return
+        host.release()
+        appSdkController.unregister(host)
+        sdkHost = null
     }
 
     private fun releaseWebViewResources() {
