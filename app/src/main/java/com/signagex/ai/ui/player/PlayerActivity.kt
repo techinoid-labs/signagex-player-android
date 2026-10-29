@@ -451,10 +451,12 @@ class PlayerActivity : AppCompatActivity() {
         val existingFragment =
             supportFragmentManager.findFragmentById(R.id.frameLayout) as? DownloadFragment
 
-        if (existingFragment != null && existingFragment.isAdded) {
-            Log.d(TAG, "DownloadFragment already exists, adding new downloads")
-            existingFragment.addNewDownloads(mediaItems)
+        if (existingFragment != null && existingFragment.isAdded &&
+            existingFragment.hasDownloads(mediaItems)) {
+            return
         } else {
+            // A changed playlist gets its own progress, timeout and completion state.
+            // Downloads shared with the previous playlist remain managed in the background.
             val fragment = DownloadFragment.newInstance(mediaItems.map { it })
 
             fragment.setListener(object : OnDownloadsCompleteListener {

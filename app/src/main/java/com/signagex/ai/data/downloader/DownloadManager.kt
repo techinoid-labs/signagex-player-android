@@ -755,19 +755,26 @@ object DownloadManagerHelper {
     }
 
     fun cancelDownload(context: Context, url: String) {
-        val downloadId = pendingDownloads[url] ?: return
-
-        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        downloadManager.remove(downloadId)
+        pendingDownloads[url]?.let { downloadId ->
+            val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            downloadManager.remove(downloadId)
+            cleanupDownloadTracking(url, downloadId)
+        }
 
         // SGX-052: a cancelled download leaves an unresumable partial behind.
         partFile(context, url).delete()
 
-        cleanupDownloadTracking(url, downloadId)
         pendingRetryUrls.remove(url)
         retryCounts.remove(url)
 
         Log.d(TAG, "Cancelled download: $url")
+    }
+
+    /** Drop work superseded by the current playlist, including failed/retry-only entries. */
+    fun retainDownloads(context: Context, urls: List<String>) {
+        val wanted = urls.toSet()
+        val tracked = pendingDownloads.keys.toSet() + pendingRetryUrls.keys + retryCounts.keys
+        (tracked - wanted).forEach { cancelDownload(context, it) }
     }
 
     fun cancelAllDownloads(context: Context) {

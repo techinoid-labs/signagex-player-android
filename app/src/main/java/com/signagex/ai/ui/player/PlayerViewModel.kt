@@ -286,6 +286,7 @@ class PlayerViewModel @Inject constructor(
             logManager.addLog("player_logs", "Loaded ${campaigns.size} campaign(s)", LogLevel.INFO, "")
 
             if (campaigns.isEmpty()) {
+                com.signagex.ai.data.downloader.DownloadManagerHelper.retainDownloads(application, emptyList())
                 _uiManager.value = UIManager.NoContentScreen
                 // Unregister all campaigns from scheduler
                 try {
@@ -316,6 +317,7 @@ class PlayerViewModel @Inject constructor(
             }
 
             val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
+            com.signagex.ai.data.downloader.DownloadManagerHelper.retainDownloads(application, mediaList)
             if (mediaList.isEmpty()) {
                 displayNextCampaign()
                 if (fromBroadCast) verifyWebAppUpdates(campaigns)

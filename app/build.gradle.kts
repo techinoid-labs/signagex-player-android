@@ -41,7 +41,7 @@ android {
     productFlavors {
         create("production") {
             dimension = "environment"
-            buildConfigField("String", "BASE_URL", "\"https://signagexai.com/v1/\"")
+            buildConfigField("String", "BASE_URL", "\"https://api.signagex.ai/v1/\"")
             buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
         }
         create("staging") {

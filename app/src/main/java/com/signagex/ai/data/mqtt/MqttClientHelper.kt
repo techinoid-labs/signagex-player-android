@@ -110,7 +110,11 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
                 override fun messageArrived(topic: String?, message: MqttMessage?) {
                     val msgStr = message.toString()
-                    Log.d(TAG, "Message arrived from topic: $topic, message: $msgStr")
+                    Log.d(
+                        TAG,
+                        "Message arrived from topic: $topic, retained=${message?.isRetained}, " +
+                            "qos=${message?.qos}, duplicate=${message?.isDuplicate}, message: $msgStr"
+                    )
 
                     // SGX-031: Filter self-published messages to avoid echo loop.
                     // The app publishes to its own subscribed topic — the broker echoes it back.

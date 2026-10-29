@@ -346,41 +346,8 @@ class DownloadFragment : Fragment() {
         downloadCompleteReceiver = null
     }
 
-    fun addNewDownloads(newUrls: List<String>) {
-        val newUrlsToAdd = newUrls.filter { url ->
-            !allUrls.contains(url)
-        }
-        
-        if (newUrlsToAdd.isNotEmpty()) {
-            Log.d(TAG, "Adding ${newUrlsToAdd.size} new downloads")
-            allUrls.addAll(newUrlsToAdd)
-            totalFileCount = allUrls.size
-            
-            // Update progress display with new total
-            progressHandler.post {
-                if (isAdded && view != null) {
-                    val (completed, total) = DownloadManagerHelper.getTotalProgress(requireContext(), allUrls)
-                    updateProgressBar(completed, total)
-                }
-            }
-            
-            DownloadManagerHelper.enqueueDownloads(requireContext(), newUrlsToAdd) { completed, total ->
-                // Ensure UI updates happen on main thread
-                progressHandler.post {
-                    if (isAdded && view != null) {
-                        updateProgressBar(completed, total)
-                    }
-                }
-            }
-            
-            if (!isMonitoring) {
-                startProgressMonitoring()
-            }
-
-            // SGX-037: Reset global timeout when new downloads are added
-            startGlobalTimeout()
-        }
-    }
+    /** The fragment represents one exact set of outstanding playlist downloads. */
+    fun hasDownloads(urls: List<String>): Boolean = allUrls.toSet() == urls.toSet()
 
     companion object {
         private const val ARG_MESSAGE = "download.list"
