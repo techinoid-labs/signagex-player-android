@@ -1,0 +1,912 @@
+{
+  "success": true,
+  "message": "Interactivity created successfully",
+  "interactivity": [
+    {
+      "id": "e9560db1-efb7-4937-a8f0-5a4c601e3b09",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Player Trigger | stop with s",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": false,
+        "period": {
+          "days": {
+            "monday": true,
+            "tuesday": true,
+            "wednesday": true,
+            "thursday": true,
+            "friday": true,
+            "saturday": true,
+            "sunday": true
+          },
+          "time": {},
+          "date": {}
+        }
+      },
+      "key_press": [
+        "s"
+      ],
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "stop",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": []
+        }
+      ],
+      "restriction_groups": [
+        {
+          "id": "eb6dd6b8-28b2-426d-950b-eddcea2692d6",
+          "operator": "AND",
+          "order": 0,
+          "restrictions": [
+            {
+              "id": "47a7b99c-0906-48fd-892c-0b8bf57fcef9",
+              "type": "date",
+              "operator": "is-after",
+              "values": [
+                "2026-10-01"
+              ],
+              "createdAt": "2026-09-30T07:01:44.069Z",
+              "updatedAt": "2026-09-30T07:01:44.069Z"
+            }
+          ],
+          "groups": [],
+          "createdAt": "2026-09-30T07:01:44.069Z",
+          "updatedAt": "2026-09-30T07:01:44.069Z"
+        }
+      ]
+    },
+    {
+      "id": "122a9a1b-505c-4395-8fd9-b433a73ec175",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "local api trigger",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": true
+      },
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "playlist_id": "28144ff5-0a8f-4129-93d1-1b5de1a59303",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "28144ff5-0a8f-4129-93d1-1b5de1a59303",
+              "name": "opera2",
+              "mediaType": "playlist",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "7cb79197-4da7-42c8-a8fc-12b756499d82",
+                      "name": "Bus signs.jpg",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/54f062ee-5ab6-4c19-8f9a-48634ff6f4d6-69a5bd38-7c96-4179-99a2-0401e58301ff-Bus signs.jpg",
+                      "settings": {
+                        "duration": 15,
+                        "transition": "fade-in"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "restriction_groups": [],
+      "local_api": [
+        "dsaasdasdas"
+      ]
+    },
+    {
+      "id": "8731a43a-7744-4a6b-882d-88c00c9f865d",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "On Demand",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": false,
+        "period": {
+          "days": {
+            "monday": true,
+            "tuesday": true,
+            "wednesday": true,
+            "thursday": true,
+            "friday": true,
+            "saturday": true,
+            "sunday": true
+          },
+          "time": {},
+          "date": {}
+        }
+      },
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "enqueue_and_play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+              "name": "test",
+              "mediaType": "composition",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+                      "name": "test",
+                      "mediaType": "composition",
+                      "settings": {
+                        "duration": 5,
+                        "transition": "none",
+                        "volume": 100,
+                        "other_volume": 0,
+                        "composition": {
+                          "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+                          "name": "test",
+                          "width": "625",
+                          "height": "625",
+                          "org_id": "6ab8006b-3bf0-404f-a38f-3609fd409ada",
+                          "objects": [
+                            {
+                              "id": "3a1d2777-f340-4d04-8c51-cb6466f6ac5c",
+                              "type": "sticker",
+                              "x": "10",
+                              "y": "2",
+                              "width": "605",
+                              "height": "334",
+                              "properties": {
+                                "download_url": "/_next/static/media/Today.40b9af3c.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/da67ec69-d742-4abd-95fb-b51efbd8828e-Today.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "slide-top",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            },
+                            {
+                              "id": "6c7b265e-4bc9-4276-904b-8c39554bb8be",
+                              "type": "sticker",
+                              "name": "Nap Sleep Zzz",
+                              "x": "20",
+                              "y": "281",
+                              "width": "248",
+                              "height": "309",
+                              "properties": {
+                                "download_url": "/_next/static/media/Nap Sleep Zzz.9cdb188e.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/d916c64e-aa50-4b4c-b422-fa28390e8926-Nap Sleep Zzz.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "fade-in",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            },
+                            {
+                              "id": "04a2f4f1-6295-424f-9e14-062f0039fa60",
+                              "type": "sticker",
+                              "x": "369",
+                              "y": "274",
+                              "width": "221",
+                              "height": "316",
+                              "properties": {
+                                "download_url": "/_next/static/media/Nap Sleep Zzz.9cdb188e.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/d916c64e-aa50-4b4c-b422-fa28390e8926-Nap Sleep Zzz.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "fade-out",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "composition_id": "89f6b676-4cf3-43a0-9edf-14222efb511b"
+        }
+      ],
+      "restriction_groups": [
+        {
+          "id": "228d10d6-85f4-4b5c-b1d4-98a7922453c8",
+          "operator": "AND",
+          "order": 0,
+          "restrictions": [
+            {
+              "id": "682df490-56cb-4d11-9e60-7ef5cb0bbc03",
+              "type": "player_tag",
+              "operator": "contains",
+              "values": [
+                "test"
+              ],
+              "createdAt": "2026-09-30T12:30:21.498Z",
+              "updatedAt": "2026-09-30T12:30:21.498Z"
+            }
+          ],
+          "groups": [],
+          "createdAt": "2026-09-30T12:30:21.498Z",
+          "updatedAt": "2026-09-30T12:30:21.498Z"
+        }
+      ],
+      "on_demand": true
+    },
+    {
+      "id": "d60f2691-71e9-4ed9-98ae-76ff8629581a",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "play webapp every hour",
+      "touch_region": true,
+      "control": [
+        {
+          "any_region": true,
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 1080,
+          "relative": {
+            "x": 0,
+            "y": 0,
+            "width": 1,
+            "height": 1
+          }
+        }
+      ],
+      "schedule": {
+        "always_play": false,
+        "period": {
+          "days": {
+            "monday": true,
+            "tuesday": true,
+            "wednesday": true,
+            "thursday": true,
+            "friday": true,
+            "saturday": true,
+            "sunday": true
+          },
+          "time": {},
+          "date": {}
+        }
+      },
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 10,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "name": "Loan & Financing Plans (Copy)",
+              "mediaType": "web_app_instance",
+              "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "name": "Loan & Financing Plans (Copy)",
+                      "mediaType": "web_app_instance",
+                      "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "settings": {
+                        "duration": 10,
+                        "transition": "none",
+                        "volume": 100,
+                        "other_volume": 0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "web_app_instance_id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51"
+        }
+      ],
+      "restriction_groups": [
+        {
+          "id": "cedde20b-ce37-49d9-88d5-3752674a2e42",
+          "operator": "AND",
+          "order": 0,
+          "restrictions": [
+            {
+              "id": "c60fe190-4a89-471d-ab64-fb3414d49012",
+              "type": "time",
+              "operator": "every-hour",
+              "values": [],
+              "createdAt": "2026-10-06T17:10:04.868Z",
+              "updatedAt": "2026-10-06T17:10:04.868Z"
+            }
+          ],
+          "groups": [],
+          "createdAt": "2026-10-06T17:10:04.868Z",
+          "updatedAt": "2026-10-06T17:10:04.868Z"
+        }
+      ]
+    },
+    {
+      "id": "bdcc66a1-bfa2-477c-9186-1e70290e5dc7",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Player trigger | Play campaign with key press a",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": true
+      },
+      "key_press": [
+        "a"
+      ],
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 1,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "campaign_id": "4018e57a-6d68-4591-a075-6b65415f5f96",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "4018e57a-6d68-4591-a075-6b65415f5f96",
+              "name": "2 Layout Campaign",
+              "mediaType": "campaign",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 635,
+                  "height": 720,
+                  "mediaItems": [
+                    {
+                      "id": "zone1_media1",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/54f062ee-5ab6-4c19-8f9a-48634ff6f4d6-379fd3ca-03fd-47e6-9bbb-9f8ed89f2c06-81774109-cartoon-character-of-letter-a.jpg",
+                      "settings": {
+                        "duration": 11
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 2,
+                  "x": 633,
+                  "y": 0,
+                  "width": 647,
+                  "height": 720,
+                  "mediaItems": [
+                    {
+                      "id": "zone2_media1",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/54f062ee-5ab6-4c19-8f9a-48634ff6f4d6-3d3b14d9-433e-4624-b8e1-2eca3afecb8e-81487286-cartoon-character-of-letter-b.jpg",
+                      "settings": {
+                        "duration": 15
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "restriction_groups": []
+    },
+    {
+      "id": "e356dff0-c4be-4f3f-815a-eca0dbee0668",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Player Group Trigger | comp play any region",
+      "touch_region": true,
+      "control": [
+        {
+          "any_region": true,
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 1080,
+          "relative": {
+            "x": 0,
+            "y": 0,
+            "width": 1,
+            "height": 1
+          }
+        }
+      ],
+      "schedule": {
+        "always_play": true
+      },
+      "key_press": [],
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+              "name": "test",
+              "mediaType": "composition",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+                      "name": "test",
+                      "mediaType": "composition",
+                      "settings": {
+                        "duration": 5,
+                        "transition": "none",
+                        "volume": 100,
+                        "other_volume": 0,
+                        "composition": {
+                          "id": "89f6b676-4cf3-43a0-9edf-14222efb511b",
+                          "name": "test",
+                          "width": "625",
+                          "height": "625",
+                          "org_id": "6ab8006b-3bf0-404f-a38f-3609fd409ada",
+                          "objects": [
+                            {
+                              "id": "3a1d2777-f340-4d04-8c51-cb6466f6ac5c",
+                              "type": "sticker",
+                              "x": "10",
+                              "y": "2",
+                              "width": "605",
+                              "height": "334",
+                              "properties": {
+                                "download_url": "/_next/static/media/Today.40b9af3c.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/da67ec69-d742-4abd-95fb-b51efbd8828e-Today.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "slide-top",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            },
+                            {
+                              "id": "6c7b265e-4bc9-4276-904b-8c39554bb8be",
+                              "type": "sticker",
+                              "name": "Nap Sleep Zzz",
+                              "x": "20",
+                              "y": "281",
+                              "width": "248",
+                              "height": "309",
+                              "properties": {
+                                "download_url": "/_next/static/media/Nap Sleep Zzz.9cdb188e.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/d916c64e-aa50-4b4c-b422-fa28390e8926-Nap Sleep Zzz.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "fade-in",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            },
+                            {
+                              "id": "04a2f4f1-6295-424f-9e14-062f0039fa60",
+                              "type": "sticker",
+                              "x": "369",
+                              "y": "274",
+                              "width": "221",
+                              "height": "316",
+                              "properties": {
+                                "download_url": "/_next/static/media/Nap Sleep Zzz.9cdb188e.svg",
+                                "remoteSrc": "https://norwin.sfo3.digitaloceanspaces.com/stickers/d916c64e-aa50-4b4c-b422-fa28390e8926-Nap Sleep Zzz.svg",
+                                "rotation": 0,
+                                "animation": {
+                                  "type": "fade-out",
+                                  "showAfter": 1,
+                                  "showFor": 1
+                                }
+                              },
+                              "createdAt": null,
+                              "updatedAt": null
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "composition_id": "89f6b676-4cf3-43a0-9edf-14222efb511b"
+        }
+      ],
+      "restriction_groups": [],
+      "player_group_id": "04028f96-f329-4e78-ab6e-f98c742e18f0",
+      "player_group_name": "Mall 1"
+    },
+    {
+      "id": "67f9c632-084b-4709-b0ff-c185ef8b0ad3",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Player Group Trigger | custom region play",
+      "touch_region": true,
+      "control": [
+        {
+          "any_region": false,
+          "x": 537,
+          "y": 270,
+          "width": 1048,
+          "height": 387,
+          "relative": {
+            "x": 0.2797,
+            "y": 0.25,
+            "width": 0.5458,
+            "height": 0.3583
+          }
+        }
+      ],
+      "schedule": {
+        "always_play": false,
+        "period": {
+          "days": {
+            "monday": true,
+            "tuesday": true,
+            "wednesday": true,
+            "thursday": true,
+            "friday": true,
+            "saturday": true,
+            "sunday": true
+          },
+          "time": {},
+          "date": {}
+        }
+      },
+      "key_press": [],
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "playlist_id": "713a7ddb-835a-464f-bce1-509349e57b88",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "713a7ddb-835a-464f-bce1-509349e57b88",
+              "name": "Transit App",
+              "mediaType": "playlist",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "72195014-2896-4d77-91db-bb230452bc1a",
+                      "name": "shot-electric-train-railway.jpg",
+                      "mediaType": "image/jpeg",
+                      "mediaUrl": "https://norwin.sfo3.digitaloceanspaces.com/54f062ee-5ab6-4c19-8f9a-48634ff6f4d6-d6441bde-8f0e-4b8d-a187-f0d720927dc5-shot-electric-train-railway.jpg",
+                      "settings": {
+                        "duration": 15,
+                        "transition": "none",
+                        "volume": 50
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "restriction_groups": [
+        {
+          "id": "d87318c7-6a62-46a1-9614-029ba4d393ef",
+          "operator": "AND",
+          "order": 0,
+          "restrictions": [
+            {
+              "id": "a9f22295-f15f-48b1-bca1-4d7b7ffae2b1",
+              "type": "time",
+              "operator": "is-after",
+              "values": [
+                "14:04"
+              ],
+              "createdAt": "2026-09-30T07:00:20.744Z",
+              "updatedAt": "2026-09-30T07:00:20.744Z"
+            }
+          ],
+          "groups": [],
+          "createdAt": "2026-09-30T07:00:20.744Z",
+          "updatedAt": "2026-09-30T07:00:20.744Z"
+        }
+      ],
+      "player_group_id": "04028f96-f329-4e78-ab6e-f98c742e18f0",
+      "player_group_name": "Mall 1"
+    },
+    {
+      "id": "af351021-f7ad-4a78-8fc6-a47ac7fc6f92",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Player Group Trigger | web enqueue with press b",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": false,
+        "period": {
+          "days": {
+            "monday": true,
+            "tuesday": true,
+            "wednesday": true,
+            "thursday": true,
+            "friday": true,
+            "saturday": true,
+            "sunday": true
+          },
+          "time": {},
+          "date": {}
+        }
+      },
+      "key_press": [
+        "a"
+      ],
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "name": "Loan & Financing Plans (Copy)",
+              "mediaType": "web_app_instance",
+              "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "name": "Loan & Financing Plans (Copy)",
+                      "mediaType": "web_app_instance",
+                      "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "settings": {
+                        "duration": 5,
+                        "transition": "none",
+                        "volume": 100,
+                        "other_volume": 0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "web_app_instance_id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51"
+        }
+      ],
+      "restriction_groups": [
+        {
+          "id": "9539ae3d-5a8f-47b5-a44d-158f139b1ed5",
+          "operator": "AND",
+          "order": 0,
+          "restrictions": [
+            {
+              "id": "73d3354a-843c-4937-a13f-42a5319360be",
+              "type": "player_tag",
+              "operator": "contains",
+              "values": [
+                "test"
+              ],
+              "createdAt": "2026-09-30T07:00:50.364Z",
+              "updatedAt": "2026-09-30T07:00:50.364Z"
+            }
+          ],
+          "groups": [],
+          "createdAt": "2026-09-30T07:00:50.364Z",
+          "updatedAt": "2026-09-30T07:00:50.364Z"
+        }
+      ],
+      "player_group_id": "04028f96-f329-4e78-ab6e-f98c742e18f0",
+      "player_group_name": "Mall 1"
+    },
+    {
+      "id": "559784ca-d2c1-4272-9ca4-a9b436f45f44",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Interactivity timeout",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": true
+      },
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "stop",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": []
+        }
+      ],
+      "restriction_groups": [],
+      "interactivity_timeout": 10
+    },
+    {
+      "id": "756c7a1f-560e-4e81-9e60-afbb3af6c551",
+      "player_id": "2e992a2d-798c-491f-a476-4253f4402ec8",
+      "name": "Specific time play webapp",
+      "touch_region": false,
+      "control": [],
+      "schedule": {
+        "always_play": true
+      },
+      "pause": false,
+      "propagate": false,
+      "play_on_top": false,
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "triggers": [
+        {
+          "trigger_type": "play",
+          "playing_loop": false,
+          "duration": 5,
+          "transition": "none",
+          "aspect_ratio": "16:9",
+          "volume": 100,
+          "other_volume": 0,
+          "content": [
+            {
+              "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "name": "Loan & Financing Plans (Copy)",
+              "mediaType": "web_app_instance",
+              "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+              "zones": [
+                {
+                  "id": 1,
+                  "x": 0,
+                  "y": 0,
+                  "width": 1920,
+                  "height": 1080,
+                  "mediaItems": [
+                    {
+                      "id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "name": "Loan & Financing Plans (Copy)",
+                      "mediaType": "web_app_instance",
+                      "mediaUrl": "https://signagexai.com/v1/web-app-instance-offline/7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51",
+                      "settings": {
+                        "duration": 5,
+                        "transition": "none",
+                        "volume": 100,
+                        "other_volume": 0
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "web_app_instance_id": "7fd9a6bf-a344-4dc3-b5b2-8cb66c4e4e51"
+        }
+      ],
+      "restriction_groups": [],
+      "specific_time": [
+        "2026-09-15T20:33:00"
+      ]
+    }
+  ]
+}

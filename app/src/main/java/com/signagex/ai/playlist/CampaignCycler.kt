@@ -5,16 +5,7 @@ import com.google.gson.Gson
 import com.signagex.ai.FragmentFactory.getMediaTypeFromUrl
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignResponse
-import com.signagex.ai.domain.model.campaign.CampaignSchedule
-import com.signagex.ai.domain.model.campaign.CampaignSettings
 import com.signagex.ai.domain.model.campaign.CampaignZone
-import com.signagex.ai.domain.model.campaign.Resolution
-import com.signagex.ai.domain.model.common.Date
-import com.signagex.ai.domain.model.common.Days
-import com.signagex.ai.domain.model.common.Period
-import com.signagex.ai.domain.model.common.Time
-import com.signagex.ai.domain.model.interactivity.Interactivity
-import com.signagex.ai.domain.model.interactivity.InteractivityData
 import com.signagex.ai.playlist.CampaignCycler.EPlaylist.playback_type
 import com.signagex.ai.playlist.CampaignCycler.EPlaylist.publish_campaign
 import org.json.JSONObject
@@ -106,109 +97,6 @@ class CampaignCycler {
                 mediaItem.zones?.takeIf { it.isNotEmpty() }?.let { normalizeMediaTypes(it) }
             }
         }
-    }
-
-    fun handleInteractivity(rawJson: String, interactivityId: String) {
-        try {
-            parseInteractivity(JSONObject(rawJson), interactivityId)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing playlist response: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-
-    private fun parseInteractivity(interactivityJson: JSONObject, interactivityID: String) {
-        Log.d(TAG, "parseInteractivity: ")
-        mCampaigns.clear()
-        try {
-            val jsonString = interactivityJson.toString()
-            Log.d(TAG, "Parsing interactivity JSON: $jsonString")
-
-            val interactivityResponse =
-                Gson().fromJson(jsonString, InteractivityData::class.java)
-
-            if (interactivityResponse.success) {
-                interactivityResponse.interactivity.forEach { interactivity ->
-                    if (interactivity.id == interactivityID) {
-                        val campaign = convertInteractivityToCampaign(interactivity)
-                        mCampaigns.add(campaign)
-                    }
-                }
-                Log.d(TAG, "Added interactivity as campaigns: ${mCampaigns.size} items")
-            } else {
-                Log.e(TAG, "Interactivity data unsuccessful: ${interactivityResponse.message}")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing interactivity JSON", e)
-        }
-    }
-
-    private fun convertInteractivityToCampaign(interactivity: Interactivity): Campaign {
-        return Campaign(
-            playback_type = "create_interactivity",
-            campaign_id = interactivity.id,
-            campaign_name = interactivity.name,
-            is_paused = false,
-            resolution = Resolution(
-                width = interactivity.resolutionWidth?.toIntOrNull() ?: 1920,
-                height = interactivity.resolutionHeight?.toIntOrNull() ?: 1080
-
-            ),
-            campaign_schedule = CampaignSchedule(
-                always_play = interactivity.schedule.alwaysPlay,
-                period = interactivity.schedule.period?.let { parsePeriod(it) } // Handle null safely
-            ),
-            campaign_settings = interactivity.triggers.flatMap { trigger ->
-                trigger.content.flatMap { content ->
-                    content.zones.flatMap { zone ->
-                        zone.mediaItems.map { mediaItem ->
-                            CampaignSettings(
-                                transition = mediaItem.settings?.transition ?: "",
-                                duration = (mediaItem.settings?.duration ?: 0).toString(),
-                                loop = mediaItem.settings?.loop ?: false
-                            )
-                        } ?: emptyList()
-                    } ?: emptyList()
-                } ?: emptyList()
-            }.firstOrNull() ?: CampaignSettings("", "", false), // Ensure a default value
-
-            zones = interactivity.triggers.flatMap { trigger ->
-                trigger.content.flatMap { content ->
-                    content.zones.map { zone ->
-                        CampaignZone(
-                            id = zone.id,
-                            x = zone.x,
-                            y = zone.y,
-                            width = zone.width,
-                            height = zone.height,
-                            mediaItems = zone.mediaItems ?: emptyList() // Handle null mediaItems
-                        )
-                    } ?: emptyList()
-                } ?: emptyList()
-            } ?: emptyList() // Handle null triggers gracefully
-        )
-    }
-
-    private fun parsePeriod(periodString: String?): Period? {
-        if (periodString.isNullOrEmpty()) return null
-
-        val parts = periodString.split(" ")
-        return if (parts.size == 2) {
-            Period(
-                date = Date(start = parts[0], end = parts[0]),
-                time = Time(from = parts[1], to = parts[1]),
-                days = Days(
-                    monday = true,
-                    tuesday = true,
-                    wednesday = true,
-                    thursday = true,
-                    friday = true,
-                    saturday = true,
-                    sunday = true
-                )
-            )
-        } else null
     }
 
     fun getCampaignList(): List<Campaign> = mCampaigns

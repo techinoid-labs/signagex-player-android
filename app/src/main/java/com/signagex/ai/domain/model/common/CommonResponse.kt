@@ -33,7 +33,11 @@ data class Playback(
 
 
 data class MediaItem(
-    val settings: Settings? = null,
+    // `var` for the same reason as [mediaType]: the parsed graph is normalized in place after
+    // Gson hands it over. Rebuilding the item with copy() is not an option — `mediaUrl` is
+    // declared non-null but arrives null for media that has no URL (compositions, text), so
+    // copy()'s parameter check throws on exactly the items that need normalizing.
+    var settings: Settings? = null,
     val schedule: Schedule? = null,
     var mediaType: String,
     val mediaUrl: String,
@@ -46,8 +50,15 @@ data class MediaItem(
 
 data class Settings(
     val duration: Int,
-    val transition: String,
-    val ratio: String,
+    /**
+     * Nullable because the CMS omits them. Gson allocates through Unsafe and never runs the
+     * constructor, so an absent key leaves a null sitting inside a non-null String — which reads
+     * back fine but blows up the moment anything strict touches it, e.g. `copy()`'s parameter
+     * check. Every consumer (applyTransition, scaleTypeFor, applyVideoFit, setMediaRatio) already
+     * takes `String?`, so this only makes the declaration match what actually arrives.
+     */
+    val transition: String? = null,
+    val ratio: String? = null,
     val volume: Int,
     val loop: Boolean = false,
     val other_media_default_volume: Int,

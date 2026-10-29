@@ -1,5 +1,6 @@
 package com.signagex.ai.ui.fragments.webview
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -14,8 +15,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.R
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.transit.TransitDataSource
 import com.signagex.ai.data.transit.TransitJsBridge
+import com.signagex.ai.data.tts.PlayerTtsEngine
+import com.signagex.ai.data.webapp.SignageJsBridge
 import com.signagex.ai.ui.fragments.BaseFragment
 import dagger.hilt.android.AndroidEntryPoint
 import com.signagex.ai.utils.FileUtils.getFilePath
@@ -31,6 +36,17 @@ class WebViewFragment : BaseFragment() {
     // SGX-060: Transit data published by demoTDM, surfaced to web apps in this WebView.
     @Inject
     lateinit var transitDataSource: TransitDataSource
+
+    // Web apps cannot speak on their own: Android WebView has no Web Speech API. The MPMedia
+    // widgets call window.signage.ttsSpeak instead, which SignageJsBridge serves from here.
+    @Inject
+    lateinit var ttsEngine: PlayerTtsEngine
+
+    @Inject
+    lateinit var sharedPrefsHelper: SharedPrefsHelper
+
+    /** Scopes speech to this page, so one zone's teardown cannot silence another's. */
+    private val ttsOwner: String = "webview-${hashCode()}"
 
     private val transitListener = TransitDataSource.Listener { json -> publishTransitObject(json) }
 
@@ -65,6 +81,8 @@ class WebViewFragment : BaseFragment() {
         super.onDestroyView()
         handler.removeCallbacksAndMessages(null)
         stopTransitListening()
+        // Without this an announcement keeps playing over whatever content replaced this card.
+        ttsEngine.stopIfOwner(ttsOwner)
         releaseWebViewResources()
     }
 
@@ -87,6 +105,23 @@ class WebViewFragment : BaseFragment() {
 
             // SGX-060: Bound before any load so the interface exists on first page evaluation.
             addJavascriptInterface(TransitJsBridge(transitDataSource), TransitJsBridge.JS_NAME)
+
+            // Likewise bound before loading: the widgets test for window.signage while their
+            // script is first evaluated, and fall back to running silent if it is not there yet.
+            addJavascriptInterface(
+                SignageJsBridge(
+                    tts = ttsEngine,
+                    prefs = sharedPrefsHelper,
+                    viewportWidth = { webView?.width ?: 0 },
+                    viewportHeight = { webView?.height ?: 0 },
+                    onStopCampaign = { requestStopCampaign() },
+                    owner = ttsOwner,
+                ),
+                SignageJsBridge.JS_NAME,
+            )
+            // Binding takes a second or two; start it now rather than on the first phrase, which
+            // a widget asks for about half a second after its first card renders.
+            ttsEngine.init()
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -128,6 +163,19 @@ class WebViewFragment : BaseFragment() {
                 }
             }
         }
+    }
+
+    /**
+     * Relays a page's `signage.stopCurrentCampaign()` to the player.
+     *
+     * Goes through a broadcast rather than a direct call: this fragment is one zone among several
+     * and has no handle on the view model that owns playback, and the call arrives on the
+     * WebView's JS thread. PlayerViewModel decides what to advance and rate-limits repeats.
+     */
+    private fun requestStopCampaign() {
+        val ctx = context ?: return
+        LocalBroadcastManager.getInstance(ctx)
+            .sendBroadcast(Intent(SignageJsBridge.ACTION_STOP_CAMPAIGN))
     }
 
     private fun loadUrl() {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.signagex.ai.data.ShellExecutor
+import com.signagex.ai.data.interactivity.InteractivityMatcher
 import com.signagex.ai.data.mqtt.InputAction.ACTION_DELETE
 import com.signagex.ai.data.mqtt.InputAction.ACTION_SETUP_PLAYER
 import com.signagex.ai.data.mqtt.InputAction.Companion.fromString
@@ -26,6 +27,22 @@ import org.json.JSONException
 import org.json.JSONObject
 
 class MqttMessageManager(val context: Context) {
+    companion object {
+        /** Broadcast when a fresh `create_interactivity` payload has been cached. */
+        const val INTERACTIVITY_RECEIVED = "com.signagex.INTERACTIVITY_RECEIVED"
+
+        /** A remote `send_text` that is really a key trigger. Carries [EXTRA_KEY]. */
+        const val REMOTE_KEY_PRESS = "com.signagex.REMOTE_KEY_PRESS"
+        const val EXTRA_KEY = "key"
+
+        /** Remote typing is about to be injected — ignore the key events it produces. */
+        const val SUPPRESS_KEY_TRIGGERS = "com.signagex.SUPPRESS_KEY_TRIGGERS"
+
+        /** CMS "Run now" for an on-demand interactivity. Carries [EXTRA_INTERACTIVITY_ID]. */
+        const val RUN_INTERACTIVITY = "com.signagex.RUN_INTERACTIVITY"
+        const val EXTRA_INTERACTIVITY_ID = "interactivity_id"
+    }
+
     private val TAG = "MqttMessageManager"
     private val mPref = SharedPrefsHelper(context)
     private val playerStateStore = PlayerStateStore(context)
@@ -71,8 +88,13 @@ class MqttMessageManager(val context: Context) {
         Log.d(TAG, "campaign $jsonObject")
 
         if (data.has("interactivity")) {
-            Log.d(TAG, "interactivity received !!!")
+            Log.i(TAG, "interactivity received (${data.optJSONArray("interactivity")?.length() ?: 0} items)")
             mPref.putString(PREF_DEVICE_INTERACTIVITY, data.toString())
+            // The cached payload used to be written and nothing told. Anything already holding a
+            // parsed copy — the store, the clock-driven scheduler — stayed on the old one until
+            // the process restarted, so a republished trigger simply did not take effect.
+            LocalBroadcastManager.getInstance(context)
+                .sendBroadcast(Intent(INTERACTIVITY_RECEIVED))
             return
         }
 
@@ -112,7 +134,7 @@ class MqttMessageManager(val context: Context) {
         LocalBroadcastManager.getInstance(context).sendBroadcast(intent)
     }
 
-    private fun execute(command: String) {
+    private fun execute(command: String, suppressKeyTriggers: Boolean = false) {
         CoroutineScope(Dispatchers.IO).launch {
             // Nothing in here may throw: this coroutine has no exception handler, so an
             // escaping exception kills the whole player process. That is exactly what used
@@ -123,6 +145,11 @@ class MqttMessageManager(val context: Context) {
             try {
                 val status = RootUtil.requestRoot()
                 if (status) {
+                    // Armed here, not when the message arrived: requestRoot() and ShellExecutor
+                    // each spawn a `su` process first, which on these boxes takes seconds — long
+                    // enough for a window started earlier to have already closed by the time the
+                    // first character is actually injected.
+                    if (suppressKeyTriggers) armKeyTriggerSuppression()
                     ShellExecutor.execute(command)
                     return@launch
                 }
@@ -132,6 +159,7 @@ class MqttMessageManager(val context: Context) {
                     Log.w(TAG, "cannot run '$command': accessibility service not connected")
                     return@launch
                 }
+                if (suppressKeyTriggers) armKeyTriggerSuppression()
                 AccessibilityEvents.handleEvent(service, command)
             } catch (e: Throwable) {
                 Log.e(TAG, "failed to execute '$command'", e)
@@ -145,7 +173,12 @@ class MqttMessageManager(val context: Context) {
 
             when (val inputAction = fromString(action)) {
                 InputAction.SEND_TEXT -> {
-                    execute(InputAction.getText(jsonObject))
+                    handleSendText(jsonObject)
+                    return MqttInstantAction.NoActionRequired
+                }
+
+                InputAction.RUN_INTERACTIVITY -> {
+                    handleRunInteractivity(jsonObject)
                     return MqttInstantAction.NoActionRequired
                 }
 
@@ -179,6 +212,69 @@ class MqttMessageManager(val context: Context) {
             return MqttInstantAction.NoActionRequired
         }
     }
+
+    /**
+     * Routes a remote `send_text` to either the interactivity layer or the input injector.
+     *
+     * `send_text` reaches the screen as `input text "<msg>"`, run through `su` when the box is
+     * rooted and otherwise through the accessibility service. Only the first of those produces
+     * real key events, and the second one calls ACTION_SET_TEXT on a focused editable field — of
+     * which a signage surface has none — so on a non-rooted player a remote key press used to
+     * reach nothing at all. Dispatching in-process removes that dependency entirely.
+     */
+    private fun handleSendText(jsonObject: JSONObject) {
+        val text = jsonObject.optString("message")
+
+        // One character is a key trigger, not something to type. Handling it here instead of
+        // injecting it also means it is not delivered twice on a rooted box, where the injected
+        // event would come back through PlayerActivity.dispatchKeyEvent as a second activation.
+        if (text.length == 1 && isBoundToInteractivity(text)) {
+            Log.i(TAG, "remote key '$text' is bound to an interactivity — dispatching in-process")
+            LocalBroadcastManager.getInstance(context).sendBroadcast(
+                Intent(REMOTE_KEY_PRESS).putExtra(EXTRA_KEY, text.lowercase())
+            )
+            return
+        }
+
+        // Longer text is text. `input text` injects one key event per character, so typing "cat"
+        // into a web app would otherwise fire an "a" trigger mid-word — tell the player to ignore
+        // the keys it is about to see.
+        execute(InputAction.getText(jsonObject), suppressKeyTriggers = text.length > 1)
+    }
+
+    /**
+     * CMS "Run now": play an on-demand interactivity once, immediately.
+     *
+     * The message is fire-and-forget — the CMS gets no acknowledgement and the broker does not
+     * retain it, so it is run on arrival and never stored. Whether the trigger exists, and whether
+     * its restrictions allow it right now, is decided by
+     * [com.signagex.ai.ui.player.PlayerViewModel.triggerInteractivity], which is the same gate
+     * every other activation source goes through.
+     */
+    private fun handleRunInteractivity(jsonObject: JSONObject) {
+        val id = InputAction.getInteractivityId(jsonObject)
+        if (id == null) {
+            Log.e(TAG, "run_interactivity without data.interactivity_id — ignoring: $jsonObject")
+            return
+        }
+        Log.i(TAG, "run_interactivity received for '$id'")
+        LocalBroadcastManager.getInstance(context).sendBroadcast(
+            Intent(RUN_INTERACTIVITY).putExtra(EXTRA_INTERACTIVITY_ID, id)
+        )
+    }
+
+    private fun armKeyTriggerSuppression() {
+        LocalBroadcastManager.getInstance(context).sendBroadcast(Intent(SUPPRESS_KEY_TRIGGERS))
+    }
+
+    /**
+     * Whether [text] is claimed by any configured `key_press`. This is a cheap membership test,
+     * not the gate — [com.signagex.ai.ui.player.PlayerViewModel] re-resolves the key and evaluates
+     * the restriction groups against the live player identity before anything plays.
+     */
+    private fun isBoundToInteractivity(text: String): Boolean =
+        InteractivityMatcher.parse(mPref.getString(PREF_DEVICE_INTERACTIVITY).orEmpty())
+            .any { item -> item.keyPress.orEmpty().any { it.trim().equals(text, ignoreCase = true) } }
 
     private fun setupPlayer(message: String) {
         mPref.putString(PREF_DEVICE_DETAILS, message)
