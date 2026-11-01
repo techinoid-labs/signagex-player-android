@@ -213,8 +213,11 @@ public class MediaProjectionApi extends ScreenProjection {
 
     private void createVirtualDisplay() {
         // Capture at full screen resolution for complete screenshots
-        mWidth = Resources.getSystem().getDisplayMetrics().widthPixels;
-        mHeight = Resources.getSystem().getDisplayMetrics().heightPixels;
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        ((android.view.WindowManager) mContext.getSystemService(Context.WINDOW_SERVICE))
+                .getDefaultDisplay().getRealMetrics(metrics);
+        mWidth = metrics.widthPixels;
+        mHeight = metrics.heightPixels;
 
         ImageReader oldReader = mImageReader;
         mImageReader = ImageReader.newInstance(mWidth, mHeight, PixelFormat.RGBA_8888, 2);

@@ -14,7 +14,7 @@ enum class InputAction(val command: String?) {
     /** CMS "Run now" for an on-demand interactivity. Carries `data.interactivity_id`. */
     RUN_INTERACTIVITY(null),
 
-    START_REMOTE_VIEW(null), STOP_REMOTE_VIEW(null),
+    START_REMOTE_VIEW(null), STOP_REMOTE_VIEW(null), HIGH_RES(null), LOW_RES(null),
     CLICK(null), UNKNOWN(null);
 
     companion object {
