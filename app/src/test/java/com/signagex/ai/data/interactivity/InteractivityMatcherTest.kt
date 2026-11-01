@@ -207,7 +207,10 @@ class InteractivityMatcherTest {
      */
     @Test
     fun `a custom region scales to the real panel`() {
-        val onlyCustom = listOf(named("Player Group Trigger | custom region play"))
+        // Geometry must not depend on the fixture's after-14:04 wall-clock restriction.
+        val onlyCustom = listOf(
+            named("Player Group Trigger | custom region play").copy(restrictionGroups = emptyList())
+        )
 
         // Centre of the region: x = 0.2797 + 0.5458/2, y = 0.25 + 0.3583/2.
         val insideX = 0.5526f * screenWidth

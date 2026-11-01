@@ -24,10 +24,10 @@ android {
 
     defaultConfig {
         applicationId = "com.signagex.ai"
-        minSdk = 22
+        minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.1"
+        versionCode = 7
+        versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -41,7 +41,7 @@ android {
     productFlavors {
         create("production") {
             dimension = "environment"
-            buildConfigField("String", "BASE_URL", "\"https://signagexai.com/v1/\"")
+            buildConfigField("String", "BASE_URL", "\"https://api.signagex.ai/v1/\"")
             buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
         }
         create("staging") {
@@ -120,6 +120,10 @@ android {
 
     lint {
         baseline = file("lint-baseline.xml")
+        if (providers.gradleProperty("compatibilityAudit").orNull == "true") {
+            baseline = null
+            checkOnly += setOf("NewApi", "InlinedApi", "ObsoleteSdkInt", "MissingPermission", "ForegroundServicePermission", "UnspecifiedRegisterReceiverFlag", "UnsafeImplicitIntentLaunch")
+        }
     }
 }
 

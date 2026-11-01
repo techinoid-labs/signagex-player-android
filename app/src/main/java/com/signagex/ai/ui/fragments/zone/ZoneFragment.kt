@@ -29,7 +29,7 @@ import com.signagex.ai.playlist.IPlaylistController
 import com.signagex.ai.playlist.MediaPlaylist
 import com.signagex.ai.playlist.ZoneManager.nestedFrameLayout
 import com.signagex.ai.ui.fragments.BaseFragment
-import com.signagex.ai.ui.player.PlayerViewModel
+import com.signagex.ai.data.webapp.SignageJsBridge
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -551,7 +551,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private fun requestCampaignStop() {
         val ctx = context ?: return
         LocalBroadcastManager.getInstance(ctx)
-            .sendBroadcast(android.content.Intent(PlayerViewModel.STOP_CURRENT_CAMPAIGN))
+            .sendBroadcast(android.content.Intent(SignageJsBridge.ACTION_STOP_CAMPAIGN))
     }
 
     /**

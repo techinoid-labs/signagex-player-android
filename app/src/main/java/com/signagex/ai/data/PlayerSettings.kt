@@ -133,7 +133,7 @@ object PlayerSettings {
             resetAllNetworks(it, appContext)
         }
         settings.keep_screen_powered_on.let {
-            if (it != null) {
+            if (!it.isNullOrBlank()) {
                 // SGX-012: applyScreenPowerMode requires an Activity to set window flags.
                 // Pass the calling Activity if available, otherwise log and skip.
                 if (activity != null) {
@@ -142,9 +142,9 @@ object PlayerSettings {
                 } else {
                     Log.w(TAG, "ScreenPowerMode skipped: Activity reference not provided")
                 }
-            } else {
-                Log.e(TAG, "ScreenPowerMode is null")
             }
+            // Missing optional settings preserve the current window policy.
+
         }
         settings.hide_no_campaign_messages?.let {
             Log.d(TAG, "hide helpful notify $it")
@@ -491,10 +491,8 @@ object PlayerSettings {
     // to the window. Previously used `context as? Activity` which always returned null when
     // called from a Service/ViewModel with applicationContext.
     fun applyScreenPowerMode(activity: Activity, mode: String?) {
-        if (mode.isNullOrEmpty()) {
-            Log.e(TAG, "ScreenPowerMode is null or empty")
-            return
-        }
+        // An omitted policy must not override KEEP_SCREEN_ON or an explicit CMS mode.
+        if (mode.isNullOrBlank()) return
 
         val window = activity.window
 
