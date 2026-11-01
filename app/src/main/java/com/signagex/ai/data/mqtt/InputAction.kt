@@ -11,6 +11,9 @@ enum class InputAction(val command: String?) {
     ACTION_REBOOT("reboot"), ACTION_DELETE(null),
     ACTION_SETUP_PLAYER(null),
 
+    /** CMS "Run now" for an on-demand interactivity. Carries `data.interactivity_id`. */
+    RUN_INTERACTIVITY(null),
+
     START_REMOTE_VIEW(null), STOP_REMOTE_VIEW(null),
     CLICK(null), UNKNOWN(null);
 
@@ -23,6 +26,15 @@ enum class InputAction(val command: String?) {
             val text = jsonObject.getString("message")
             return "input text \"$text\""
         }
+
+        /**
+         * The trigger id out of a `run_interactivity` message, or null when the CMS sent one
+         * without it. Shape: `{"action":"run_interactivity","data":{"interactivity_id":"..."}}`.
+         */
+        fun getInteractivityId(jsonObject: JSONObject): String? =
+            jsonObject.optJSONObject("data")
+                ?.optString("interactivity_id")
+                ?.takeIf { it.isNotEmpty() }
 
         fun getClick(jsonObject: JSONObject): String {
             val x = jsonObject.optDouble("x", -1.0)

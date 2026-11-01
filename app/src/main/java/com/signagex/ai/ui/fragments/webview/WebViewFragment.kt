@@ -1,8 +1,7 @@
 package com.signagex.ai.ui.fragments.webview
 
+import android.content.Intent
 import android.graphics.Color
-import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,46 +15,40 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.R
-import com.signagex.ai.data.appsdk.AppSdkController
-import com.signagex.ai.data.appsdk.SignageXHost
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.transit.TransitDataSource
 import com.signagex.ai.data.transit.TransitJsBridge
+import com.signagex.ai.data.tts.PlayerTtsEngine
+import com.signagex.ai.data.webapp.SignageJsBridge
 import com.signagex.ai.ui.fragments.BaseFragment
 import dagger.hilt.android.AndroidEntryPoint
 import com.signagex.ai.utils.FileUtils.getFilePath
 import org.json.JSONObject
 import javax.inject.Inject
-import kotlin.math.roundToInt
 
 @AndroidEntryPoint
 class WebViewFragment : BaseFragment() {
 
     private var webView: WebView? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val handler = Handler(Looper.getMainLooper())
 
     // SGX-060: Transit data published by demoTDM, surfaced to web apps in this WebView.
     @Inject
     lateinit var transitDataSource: TransitDataSource
 
-    private val transitListener = TransitDataSource.Listener { json -> publishTransitObject(json) }
-
-    // Web app JavaScript API (`window.signage`): the native host the SDK in the page talks to.
-    // Only web app pages get one — never URL content shown as media.
+    // Web apps cannot speak on their own: Android WebView has no Web Speech API. The MPMedia
+    // widgets call window.signage.ttsSpeak instead, which SignageJsBridge serves from here.
     @Inject
-    lateinit var appSdkController: AppSdkController
+    lateinit var ttsEngine: PlayerTtsEngine
 
-    private var sdkHost: SignageXHost? = null
+    @Inject
+    lateinit var sharedPrefsHelper: SharedPrefsHelper
 
-    /** What the page may ask of its own item; carried out by the zone playing it. */
-    private val sdkItemControl = object : SignageXHost.ItemControl {
-        override fun stopThisItem(delayMs: Long, stopParentCampaign: Boolean, partialPlayback: Boolean) {
-            playlistController()?.stopCurrentItem(delayMs, stopParentCampaign, partialPlayback)
-        }
+    /** Scopes speech to this page, so one zone's teardown cannot silence another's. */
+    private val ttsOwner: String = "webview-${hashCode()}"
 
-        override fun stopCurrentCampaign() {
-            playlistController()?.stopCurrentCampaign()
-        }
-    }
+    private val transitListener = TransitDataSource.Listener { json -> publishTransitObject(json) }
 
     // SGX-049: Retry loading if page renders blank (contentHeight == 0)
     private var loadRetryCount = 0
@@ -86,9 +79,10 @@ class WebViewFragment : BaseFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        mainHandler.removeCallbacksAndMessages(null)
+        handler.removeCallbacksAndMessages(null)
         stopTransitListening()
-        releaseSdkHost()
+        // Without this an announcement keeps playing over whatever content replaced this card.
+        ttsEngine.stopIfOwner(ttsOwner)
         releaseWebViewResources()
     }
 
@@ -112,43 +106,47 @@ class WebViewFragment : BaseFragment() {
             // SGX-060: Bound before any load so the interface exists on first page evaluation.
             addJavascriptInterface(TransitJsBridge(transitDataSource), TransitJsBridge.JS_NAME)
 
-            // Likewise bound before the first load, so the SDK finds it when the page starts.
-            attachSdkHost(this)
+            // Likewise bound before loading: the widgets test for window.signage while their
+            // script is first evaluated, and fall back to running silent if it is not there yet.
+            addJavascriptInterface(
+                SignageJsBridge(
+                    tts = ttsEngine,
+                    prefs = sharedPrefsHelper,
+                    viewportWidth = { webView?.width ?: 0 },
+                    viewportHeight = { webView?.height ?: 0 },
+                    onStopCampaign = { requestStopCampaign() },
+                    owner = ttsOwner,
+                ),
+                SignageJsBridge.JS_NAME,
+            )
+            // Binding takes a second or two; start it now rather than on the first phrase, which
+            // a widget asks for about half a second after its first card renders.
+            ttsEngine.init()
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    // The interface survives navigation, so re-decide on every page.
-                    sdkHost?.pageAllowed = isWebAppPage(url)
-                }
-
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     Log.d(TAG, "Navigating to URL: $url")
-                    // Runs before the page leaves, unlike onPageStarted, so the next page can
-                    // never reach the bridge while the flag still says the web app is showing.
-                    sdkHost?.pageAllowed = isWebAppPage(url)
                     return false
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (view == null || view !== webView) return
                     // SGX-060: Deliver what we already hold so the page need not wait for
                     // demoTDM's next write to render its first frame.
                     publishTransitObject(transitDataSource.latestTransitObject)
                     // SGX-049: Check if page rendered content or is blank.
                     // After DownloadManager completes, the file may not be fully flushed.
                     // WebView loads an empty/partial file → blank white page.
-                    mainHandler.postDelayed({
-                        val wv = webView?.takeIf { it === view } ?: return@postDelayed
+                    handler.postDelayed({
+                        val wv = webView ?: return@postDelayed
                         if (wv.contentHeight == 0 && loadRetryCount < maxLoadRetries) {
                             loadRetryCount++
                             Log.w(TAG, "Page loaded blank (contentHeight=0), retrying ($loadRetryCount/$maxLoadRetries) in ${retryDelayMs}ms")
-                            mainHandler.postDelayed({
+                            handler.postDelayed({
                                 currentUrl?.let { urlToLoad ->
                                     Log.d(TAG, "Retrying load: $urlToLoad")
-                                    webView?.takeIf { it === view }?.loadUrl(urlToLoad)
+                                    webView?.loadUrl(urlToLoad)
                                 }
                             }, retryDelayMs)
                         } else if (wv.contentHeight > 0) {
@@ -167,6 +165,19 @@ class WebViewFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Relays a page's `signage.stopCurrentCampaign()` to the player.
+     *
+     * Goes through a broadcast rather than a direct call: this fragment is one zone among several
+     * and has no handle on the view model that owns playback, and the call arrives on the
+     * WebView's JS thread. PlayerViewModel decides what to advance and rate-limits repeats.
+     */
+    private fun requestStopCampaign() {
+        val ctx = context ?: return
+        LocalBroadcastManager.getInstance(ctx)
+            .sendBroadcast(Intent(SignageJsBridge.ACTION_STOP_CAMPAIGN))
+    }
+
     private fun loadUrl() {
         media?.let { mediaData ->
             val urlToLoad = if (mediaData.mediaType == FragmentFactory.WEB_APP_INSTANCE) {
@@ -177,7 +188,7 @@ class WebViewFragment : BaseFragment() {
                     // SGX-049: Wait for file to have content (DownloadManager may not have flushed yet)
                     if (file.length() == 0L) {
                         Log.w(TAG, "Web-app-instance file exists but is empty (0 bytes), waiting for flush...")
-                        mainHandler.postDelayed({ loadUrl() }, 500)
+                        handler.postDelayed({ loadUrl() }, 500)
                         return
                     }
                     Log.d(TAG, "Loading web-app-instance from cache: $filePath (${file.length()} bytes)")
@@ -204,10 +215,6 @@ class WebViewFragment : BaseFragment() {
 
             if (urlToLoad != null) {
                 currentUrl = urlToLoad
-                // The SDK calls hello() synchronously while the page is still parsing, which
-                // can be before onPageStarted reaches this thread. Allow the page up front,
-                // since this is the exact URL being loaded.
-                sdkHost?.pageAllowed = isWebAppPage(urlToLoad)
                 loadRetryCount = 0
                 Log.d(TAG, "Loading URL: $urlToLoad")
                 webView?.loadUrl(urlToLoad)
@@ -243,7 +250,7 @@ class WebViewFragment : BaseFragment() {
      */
     private fun publishTransitObject(json: String?) {
         val payload = json ?: return
-        mainHandler.post {
+        handler.post {
             val wv = webView ?: return@post
             // JSONObject.quote emits a fully escaped JS string literal, so provider content
             // cannot terminate the literal and execute as script.
@@ -252,60 +259,6 @@ class WebViewFragment : BaseFragment() {
             runCatching { wv.evaluateJavascript(script, null) }
                 .onFailure { Log.w(TAG, "Failed to deliver transit object to WebView", it) }
         }
-    }
-
-    /**
-     * Binds [SignageXHost] when this fragment shows a web app instance. The SDK already inside
-     * the page finds it, says hello and gets the welcome; a page with no host runs standalone
-     * exactly as before.
-     */
-    private fun attachSdkHost(webView: WebView) {
-        val mediaData = media ?: return
-        if (mediaData.mediaType != FragmentFactory.WEB_APP_INSTANCE) return
-        val instanceId = SignageXHost.instanceIdFrom(mediaData.mediaUrl)
-        if (instanceId == null) {
-            Log.w(TAG, "web app URL has no instance id, JS API disabled: ${mediaData.mediaUrl}")
-            return
-        }
-
-        val host = SignageXHost(webView, instanceId, appSdkController, sdkItemControl)
-        host.playbackInfo = appSdkController.playbackInfo(
-            media = mediaData,
-            campaign = mPlaylist.getCurrentCampaign(),
-            startedAtMs = System.currentTimeMillis(),
-        )
-        webView.addJavascriptInterface(host, SignageXHost.JS_NAME)
-        appSdkController.register(host)
-        sdkHost = host
-
-        // The zone size in CSS pixels, which for a WebView without a wide viewport is dp.
-        webView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val density = v.resources.displayMetrics.density
-            val size = Pair((v.width / density).roundToInt(), (v.height / density).roundToInt())
-            if (size.first <= 0 || size.second <= 0 || size == host.size) return@addOnLayoutChangeListener
-            host.size = size
-            appSdkController.onSizeChanged(host)
-        }
-    }
-
-    /**
-     * True for the web app page this fragment loaded: the cached file, or the instance's own
-     * page on the API when it was not cached.
-     */
-    private fun isWebAppPage(url: String?): Boolean {
-        val host = sdkHost ?: return false
-        if (url == null) return false
-        fun normalize(u: String) = Uri.decode(u.substringBefore('#'))
-        val loaded = currentUrl
-        if (loaded != null && normalize(url) == normalize(loaded)) return true
-        return url.startsWith("http") && SignageXHost.instanceIdFrom(url) == host.instanceId
-    }
-
-    private fun releaseSdkHost() {
-        val host = sdkHost ?: return
-        host.release()
-        appSdkController.unregister(host)
-        sdkHost = null
     }
 
     private fun releaseWebViewResources() {

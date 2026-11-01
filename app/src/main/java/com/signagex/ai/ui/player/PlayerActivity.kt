@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
@@ -34,7 +35,6 @@ import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
-import com.signagex.ai.interactivity.InteractivityHandler
 import com.signagex.ai.playlist.ZoneManager.createLayout
 import com.signagex.ai.ui.fragments.connection.ConnectingFragment
 import com.signagex.ai.ui.fragments.download.DownloadFragment
@@ -66,7 +66,6 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var touchCircleView: TouchCircleView
     private lateinit var playerViewModel: PlayerViewModel
 
-    private lateinit var interactivityHandler: InteractivityHandler
     private lateinit var sharedPrefsHelper: SharedPrefsHelper
 
     /** Confirmation shown instead of closing the player outright. See [ExitConfirmationDialog]. */
@@ -126,7 +125,6 @@ class PlayerActivity : AppCompatActivity() {
         acquireLocationPermission()
 
         sharedPrefsHelper = SharedPrefsHelper(this)
-        interactivityHandler = InteractivityHandler(this, sharedPrefsHelper, touchCircleView)
 
         // Back is one D-pad press away on every remote, and finishing the player takes the
         // screen off air until somebody walks up to it. Confirm first, and show whose
@@ -411,10 +409,49 @@ class PlayerActivity : AppCompatActivity() {
     }
 
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        interactivityHandler.onTouchEvent(event)
-        touchCircleView.onTouchEvent(event)
-        return super.onTouchEvent(event)
+    /**
+     * Interactivity's touch entry point.
+     *
+     * This is `dispatchTouchEvent`, not `onTouchEvent`, because the activity's `onTouchEvent` only
+     * runs for gestures no view consumed — content fragments (a WebView above all) swallow most of
+     * them, so touch regions laid over real content were unreachable. Dispatch sees every gesture
+     * before the hierarchy does.
+     *
+     * A gesture that activates a region is consumed, so it does not also reach the content
+     * underneath. Everything else is passed straight through, which keeps interactive web apps
+     * working exactly as before.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!::playerViewModel.isInitialized) return super.dispatchTouchEvent(event)
+        touchCircleView.onTouchFeedback(event)
+
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val activated = playerViewModel.onTouch(
+                event.x, event.y, frameLayout.width, frameLayout.height
+            )
+            if (activated) return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    /**
+     * Interactivity's key entry point.
+     *
+     * Key handling used to sit on [TouchCircleView.onKeyDown], which required that view to hold
+     * focus — but it is `GONE` unless the CMS enables the touch-feedback overlay, and a GONE view
+     * never receives focus or keys. Key triggers therefore could not fire at all. The activity's
+     * dispatch always runs, whatever has focus.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!::playerViewModel.isInitialized) return super.dispatchKeyEvent(event)
+
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val key = KeyEvent.keyCodeToString(event.keyCode)
+                .removePrefix("KEYCODE_")
+                .lowercase()
+            if (playerViewModel.onKeyPress(key)) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     fun loadZoneFragment(zone: CampaignZone, id: Int) {

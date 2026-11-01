@@ -12,9 +12,14 @@ import com.signagex.ai.utils.FileUtils
 import com.signagex.ai.utils.FileUtils.hasDownloadable
 
 object DownloadHelper {
+    // Accumulators for the zone walk below. They are object state that each entry point clears
+    // and refills, so the walk is not re-entrant — hence @Synchronized on both entry points.
+    // Interactivity prefetch runs the same walk from an IO coroutine while normal playback can be
+    // running it on the main thread, and two interleaved walks would hand each other's URLs back.
     private val downloadableMediaSet = mutableSetOf<String>() // Use a Set to avoid duplicates
     private val downloadWebAppsSet = mutableSetOf<String>() // Use a Set to avoid duplicates
 
+    @Synchronized
     fun getDownloadableMedia(campaigns: List<Campaign>, context: Context): List<String> {
         downloadableMediaSet.clear()
 
@@ -25,6 +30,7 @@ object DownloadHelper {
         return downloadableMediaSet.toList()
     }
 
+    @Synchronized
     fun getWebApps(campaigns: List<Campaign>, context: Context): List<String> {
         downloadWebAppsSet.clear()
 
@@ -119,4 +125,4 @@ object DownloadHelper {
         Log.d("DownloadHelper", "downloadMedia called for ${mediaList.size} items — signaling for download screen")
         onComplete(false)  // Signal that downloads are needed (caller will show DownloadFragment)
     }
-}
+}

@@ -13,6 +13,11 @@ class RestrictionEngine {
     private val TAG = "RestrictionEngine"
     private val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+    companion object {
+        /** Time operators that describe a repeat interval rather than a window. */
+        val RECURRENCE_OPERATORS = setOf("every-hour", "every-minute", "every-day", "every-week")
+    }
+
     /**
      * Who this screen is, for `player_tag` / `player_name` / `player_os` restrictions.
      * Written once the pairing response is parsed; read from the scheduler's background loop.
@@ -90,6 +95,21 @@ class RestrictionEngine {
             return false
         }
         return isScheduled(schedule.always_play, schedule.restrictions, playerTags, "campaign")
+    }
+
+    /**
+     * Evaluates ONE restriction against the current date, time and player identity.
+     *
+     * Interactivity gates arrive as a nested `restriction_groups` tree with explicit AND/OR
+     * operators, which [isScheduled]'s flat all-must-pass walk cannot express. The tree walk
+     * lives in InteractivityStore; this is the leaf it calls, so both paths share one set of
+     * operator semantics instead of growing a second copy.
+     */
+    fun evaluateRestriction(restriction: Restriction, playerTags: List<String>?): Boolean {
+        val context = playerTags?.takeIf { it.isNotEmpty() }
+            ?.let { playerContext.copy(tags = it) }
+            ?: playerContext
+        return evaluateRestriction(restriction, getCurrentDate(), getCurrentTime(), context)
     }
 
     /**
@@ -296,6 +316,16 @@ class RestrictionEngine {
 
     private fun evaluateTimeRestriction(restriction: Restriction, currentTime: Calendar): Boolean {
         val values = restriction.values
+
+        // A recurrence says WHEN something fires, not whether it is allowed to — it carries no
+        // values to compare against, so the generic "no values means deny" rule below would
+        // black-hole it. The firing itself is the interactivity scheduler's job; as a gate a
+        // recurrence is always satisfied.
+        if (restriction.operator.trim().lowercase().replace('_', '-') in RECURRENCE_OPERATORS) {
+            Log.d(TAG, "Time recurrence '${restriction.operator}' is scheduling, not gating — passing")
+            return true
+        }
+
         if (values.isEmpty()) {
             Log.w(TAG, "Time restriction has no values")
             return false

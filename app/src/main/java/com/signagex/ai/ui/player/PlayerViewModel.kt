@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -17,18 +18,23 @@ import androidx.lifecycle.viewModelScope
 import androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance
 import com.google.gson.Gson
 import com.signagex.ai.data.PlayerSettings
+import com.signagex.ai.data.downloader.DownloadManagerHelper
+import com.signagex.ai.data.interactivity.InteractivityCampaignMapper
+import com.signagex.ai.data.interactivity.InteractivityScheduler
+import com.signagex.ai.data.interactivity.InteractivityStore
+import com.signagex.ai.data.mqtt.MqttMessageManager
+import com.signagex.ai.data.webapp.SignageJsBridge
 import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
-import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_INTERACTIVITY
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
 import com.signagex.ai.data.restriction.CampaignScheduler
 import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.data.service.MqttClientService
-import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.domain.StopReason
 import com.signagex.ai.domain.model.campaign.Campaign
-import com.signagex.ai.domain.model.interactivity.InteractivityData
+import com.signagex.ai.domain.model.interactivity.Interactivity
+import com.signagex.ai.domain.model.interactivity.Trigger
 import com.signagex.ai.networks.NetworkReceiver
 import com.signagex.ai.ui.fragments.download.DownloadHelper
 import com.signagex.ai.utils.FileUtils
@@ -43,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 
 
@@ -52,6 +59,7 @@ class PlayerViewModel @Inject constructor(
     private val mPlaylist: com.signagex.ai.playlist.CampaignCycler,
     private val mPref: SharedPrefsHelper,
     private val restrictionEngine: RestrictionEngine,
+    private val interactivityStore: InteractivityStore,
     private val campaignScheduler: CampaignScheduler,
     private val logManager: LogQueueManager,
 ) : ViewModel() {
@@ -59,11 +67,32 @@ class PlayerViewModel @Inject constructor(
         private const val TAG = "PlayerViewModel"
         const val MQTT_MESSAGE_RECEIVED = "mqtt.message.received"
         const val MQTT_MESSAGE_RECEIVED_DELETE_PLAYER = "mqtt.message.received.delete.player"
-        const val TOUCH_INTERACTIVITY = "com.signagex.TOUCH_INTERACTIVITY"
 
-        /** A web app ended the current campaign (`signage.stopCurrentCampaign`). */
-        const val STOP_CURRENT_CAMPAIGN = "com.signagex.STOP_CURRENT_CAMPAIGN"
-        private const val APP_CAMPAIGN_STOP_DEBOUNCE_MS = 1_000L
+        /** `trigger_type` values, exactly as the CMS spells them on the wire. */
+        private const val TRIGGER_PLAY = "play"
+        private const val TRIGGER_STOP = "stop"
+        private const val TRIGGER_ENQUEUE = "enqueue"
+        private const val TRIGGER_ENQUEUE_AND_PLAY = "enqueue_and_play"
+
+        /** What activated an interactivity item — logged, and carried into the player log. */
+        private const val SOURCE_KEY_PRESS = "key_press"
+        private const val SOURCE_TOUCH = "touch_region"
+        private const val SOURCE_ON_DEMAND = "on_demand"
+        private const val SOURCE_QUEUE = "queue"
+
+        /**
+         * Minimum gap between two `signage.stopCurrentCampaign()` calls. A page that is the only
+         * thing in the playlist is re-displayed by its own request, so without this a widget with
+         * `autoTerminate` on would end itself, restart, and end itself again in a tight loop.
+         */
+        private const val WEB_APP_STOP_DEBOUNCE_MS = 2_000L
+
+        /**
+         * How long key triggers stay muted once remote typing starts. Covers the `su` spawn
+         * inside ShellExecutor plus the injection itself; the characters land within a few
+         * hundred ms of each other once `input text` is actually running.
+         */
+        private const val REMOTE_TYPING_SUPPRESSION_MS = 5_000L
     }
 
     sealed class UIManager {
@@ -89,6 +118,7 @@ class PlayerViewModel @Inject constructor(
     private val _uiManager = MutableLiveData<UIManager>()
 
     private val appReceiver = AppReceiver()
+    @Volatile private var receiversRegistered = false
     private val networkReceiver = NetworkReceiver(this)
     private var durationJob: Job? = null
 
@@ -170,6 +200,7 @@ class PlayerViewModel @Inject constructor(
         cancelInteractivityTimeout()
 
         // SGX-007: Unregister broadcast receivers to prevent memory leaks
+        receiversRegistered = false
         try { getInstance(application).unregisterReceiver(appReceiver) } catch (e: Exception) {}
         try { application.unregisterReceiver(networkReceiver) } catch (e: Exception) {}
 
@@ -187,6 +218,7 @@ class PlayerViewModel @Inject constructor(
         startSignage(activity = activity)
         registerReceiver()
         startService()
+        refreshInteractivity()
 
         // Initialize campaign scheduler
         try {
@@ -286,7 +318,6 @@ class PlayerViewModel @Inject constructor(
             logManager.addLog("player_logs", "Loaded ${campaigns.size} campaign(s)", LogLevel.INFO, "")
 
             if (campaigns.isEmpty()) {
-                com.signagex.ai.data.downloader.DownloadManagerHelper.retainDownloads(application, emptyList())
                 _uiManager.value = UIManager.NoContentScreen
                 // Unregister all campaigns from scheduler
                 try {
@@ -294,7 +325,6 @@ class PlayerViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.e(TAG, "Error unregistering campaigns: ${e.message}", e)
                 }
-                ContentSyncAck.applied(application)
                 return
             }
 
@@ -317,13 +347,9 @@ class PlayerViewModel @Inject constructor(
             }
 
             val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
-            com.signagex.ai.data.downloader.DownloadManagerHelper.retainDownloads(application, mediaList)
             if (mediaList.isEmpty()) {
                 displayNextCampaign()
                 if (fromBroadCast) verifyWebAppUpdates(campaigns)
-                // Every file is on disk and the schedule is live. Also where a download pass
-                // ends up: DownloadFragment calls back into startSignage() when it finishes.
-                ContentSyncAck.applied(application)
             } else {
                 Log.d(TAG, "mediaList: $mediaList")
                 _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
@@ -378,8 +404,6 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private var lastAppCampaignStopAt = 0L
-
     private inner class AppReceiver : BroadcastReceiver() {
         override fun onReceive(p0: Context?, p1: Intent?) {
             when (p1?.action) {
@@ -387,34 +411,29 @@ class PlayerViewModel @Inject constructor(
                     startSignage(true)
                 }
 
-                TOUCH_INTERACTIVITY -> {
-                    val touchX = p1.getFloatExtra("touch_x", -1f)
-                    val touchY = p1.getFloatExtra("touch_y", -1f)
+                MqttMessageManager.INTERACTIVITY_RECEIVED -> refreshInteractivity()
 
-                    val interactivityID = p1.getStringExtra("interactivity_id")
-                    checkTouchReceive(touchX, touchY, interactivityID)
-
-                    val keypress = p1.getStringExtra("keypress")
-                    if (!keypress.isNullOrEmpty()) {
-                        handleKeypress(keypress, interactivityID)
-                    }
+                MqttMessageManager.REMOTE_KEY_PRESS -> {
+                    p1.getStringExtra(MqttMessageManager.EXTRA_KEY)?.let { onKeyPress(it) }
                 }
 
-                STOP_CURRENT_CAMPAIGN -> {
-                    // startSession() re-registers this receiver on every onResume, so one
-                    // broadcast can arrive more than once; a second delivery would skip a
-                    // whole campaign.
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (now - lastAppCampaignStopAt < APP_CAMPAIGN_STOP_DEBOUNCE_MS) return
-                    lastAppCampaignStopAt = now
-                    Log.i(TAG, "web app ended campaign $currentPlayingCampaignId — moving on")
-                    stopCurrentCampaignGracefully()
-                    displayNextCampaign()
+                SignageJsBridge.ACTION_STOP_CAMPAIGN -> stopCurrentCampaignFromWebApp()
+
+                MqttMessageManager.RUN_INTERACTIVITY -> {
+                    p1.getStringExtra(MqttMessageManager.EXTRA_INTERACTIVITY_ID)
+                        ?.let { triggerInteractivity(it, SOURCE_ON_DEMAND) }
+                }
+
+                MqttMessageManager.SUPPRESS_KEY_TRIGGERS -> {
+                    suppressKeyTriggersUntil =
+                        SystemClock.elapsedRealtime() + REMOTE_TYPING_SUPPRESSION_MS
+                    Log.i(TAG, "remote typing — key triggers muted for ${REMOTE_TYPING_SUPPRESSION_MS}ms")
                 }
 
                 MQTT_MESSAGE_RECEIVED_DELETE_PLAYER -> {
                     mPlaylist.clearCampaignList()
                     currentPlayingCampaignId = null
+                    cancelInteractivityTimeout()
                     // Unregister all campaigns from scheduler
                     try {
                         campaignScheduler.unregisterAllCampaigns()
@@ -426,18 +445,27 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun handleKeypress(key: String, interactivityID: String?) {
-        Log.d(TAG, "Key press received: $key, interactivityID: $interactivityID")
-        playInteractivity(interactivityID)
-
-    }
-
+    /**
+     * Registers the broadcast receivers once per ViewModel.
+     *
+     * [startSession] is called from PlayerActivity.onResume, so without this guard every resume
+     * added another registration of the same receiver — LocalBroadcastManager happily keeps them
+     * all and delivers to each, so one MQTT message turned into N calls to [startSignage] and one
+     * remote key press into N activations. The ViewModel outlives the resumes, so the count only
+     * ever grew.
+     */
     private fun registerReceiver() {
+        if (receiversRegistered) return
+        receiversRegistered = true
+
         val intentFilter = IntentFilter()
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
-        intentFilter.addAction(TOUCH_INTERACTIVITY)
-        intentFilter.addAction(STOP_CURRENT_CAMPAIGN)
+        intentFilter.addAction(MqttMessageManager.INTERACTIVITY_RECEIVED)
+        intentFilter.addAction(MqttMessageManager.REMOTE_KEY_PRESS)
+        intentFilter.addAction(MqttMessageManager.SUPPRESS_KEY_TRIGGERS)
+        intentFilter.addAction(MqttMessageManager.RUN_INTERACTIVITY)
+        intentFilter.addAction(SignageJsBridge.ACTION_STOP_CAMPAIGN)
         getInstance(application).registerReceiver(appReceiver, intentFilter)
 
         val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)
@@ -450,6 +478,16 @@ class PlayerViewModel @Inject constructor(
             Log.w(TAG, "displayNextCampaign() already in progress, skipping")
             return
         }
+        // Interactive content owns the screen until its own timer releases it. The campaign
+        // scheduler's validity listener fires on its own cadence and would otherwise rotate a
+        // scheduled campaign in on top of a trigger the viewer just activated.
+        if (playingInteractivityId != null) {
+            Log.i(TAG, "interactivity $playingInteractivityId is on screen — deferring campaign rotation")
+            return
+        }
+        // The end of a campaign is the content boundary a queued `enqueue` has been waiting for.
+        if (drainInteractivityQueue()) return
+
         isDisplayingCampaign = true
         try {
             // Find the next scheduled campaign
@@ -558,24 +596,6 @@ class PlayerViewModel @Inject constructor(
     }
 
 
-    private fun currentCampaign() {
-        val currentCampaign = mPlaylist.getCurrentCampaign()
-        Log.d(TAG, "Current campaign !!!! ${currentCampaign?.zones?.size}")
-
-        if (mPlaylist.getCampaignList().size != 1) {
-            val duration = currentCampaign?.campaign_settings?.duration?.toInt()?.times(1000L)
-            Log.d(TAG, "Campaign duration: $duration ms")
-
-            // Start a timer to call enqueueInteractivity after duration
-            if (duration != null) {
-                Handler(Looper.getMainLooper()).postDelayed({
-                    checkEnqueuedInteractivity()
-                }, duration)
-            }
-        }
-    }
-
-
     private fun setDuration(duration: Int) {
         durationJob?.cancel()
         // SGX-045: Int.MAX_VALUE means "play forever" — no timer needed
@@ -593,316 +613,321 @@ class PlayerViewModel @Inject constructor(
     }
 
 
-    private fun checkTouchReceive(touchX: Float, touchY: Float, interactivityID: String?) {
-        if (touchX == -1f || touchY == -1f) return
-        Log.d(TAG, "checkTouchReceive: x=$touchX, y=$touchY, interactivityID=$interactivityID")
+    // ====================================================================== interactivity
 
-        interactivityID?.let { id ->
-            val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
+    /**
+     * Clock-driven activations (`specific_time`, `every-hour`) and the `interactivity_timeout`
+     * idle window. Built lazily so it is not constructed for a player that has no payload.
+     */
+    private val interactivityScheduler by lazy {
+        InteractivityScheduler(interactivityStore) { item, source -> activate(item, source) }
+    }
 
-            if (interactivityJson.isNullOrEmpty()) {
-                Log.e(TAG, "Interactivity JSON is null or empty")
-                return
-            }
-            Log.d(TAG, "Interactivity JSON: $interactivityJson")
+    /** Set while interactive content is on the glass, so normal playback knows to stand down. */
+    @Volatile private var playingInteractivityId: String? = null
+    private var interactivityEndJob: Job? = null
 
-            val interactivityData =
-                Gson().fromJson(interactivityJson, InteractivityData::class.java)
+    /**
+     * Set while the CMS is injecting remote text, so the key events that injection produces are
+     * not read as triggers. See MqttMessageManager.handleSendText.
+     */
+    @Volatile private var suppressKeyTriggersUntil = 0L
 
-            if (interactivityData?.interactivity.isNullOrEmpty()) {
-                Log.e(TAG, "Interactivity list is null or empty")
-                return
-            }
+    /** Guards against a web app calling stopCurrentCampaign() in a loop. */
+    @Volatile private var lastWebAppStopAt = 0L
 
-            val interactivityObj = interactivityData.interactivity.find { it.id == id }
+    /** Items activated while something else was playing, drained when the screen frees up. */
+    private val interactivityQueue = ConcurrentLinkedQueue<String>()
 
-            if (interactivityObj == null) {
-                Log.e(TAG, "No interactivity found for ID: $id")
-                return
-            }
+    /**
+     * A key press from the remote or a keyboard. Returns true when it activated something, so the
+     * activity can stop the event from travelling further.
+     */
+    fun onKeyPress(key: String): Boolean {
+        if (SystemClock.elapsedRealtime() < suppressKeyTriggersUntil) {
+            Log.d(TAG, "ignoring key '$key' — remote typing in progress")
+            return false
+        }
 
-            if (interactivityObj.triggers.isNullOrEmpty()) {
-                Log.e(TAG, "Triggers list is null or empty for ID: $id")
-                return
-            }
+        val match = interactivityStore.matchKeyPress(key, currentPlayerTags()) ?: return false
+        Log.i(TAG, "key '$key' activated '${match.name}' (${match.id})")
+        activate(match, SOURCE_KEY_PRESS)
+        return true
+    }
 
-            val triggerType = interactivityObj.triggers.firstOrNull()?.triggerType
+    /**
+     * A touch at screen coordinates. Returns true when it landed inside a configured control
+     * region, so the activity can swallow the gesture instead of letting it reach content.
+     */
+    fun onTouch(touchX: Float, touchY: Float, screenWidth: Int, screenHeight: Int): Boolean {
+        val match = interactivityStore
+            .matchTouch(touchX, touchY, screenWidth, screenHeight, currentPlayerTags())
+            ?: return false
+        Log.i(TAG, "touch ($touchX,$touchY) activated '${match.name}' (${match.id})")
+        activate(match, SOURCE_TOUCH)
+        return true
+    }
 
-            if (triggerType != null) {
-                Log.d(TAG, "Trigger Type: $triggerType")
-                when (triggerType) {
-                    "Play" -> playInteractivity(id)
-                    "Enqueue" -> enqueueInteractivity(id)
-                    "Stop" -> stopInteractivity(id)
-                    "Play and Enqueue" -> playInteractivity(id)
-                    else -> Log.d(TAG, "Unknown triggerType: $triggerType")
-                }
-            } else {
-                Log.e(TAG, "triggerType is null for ID: $id")
-            }
+    /**
+     * Activates an item by id — the entry point for the CMS "Run now" (`run_interactivity`).
+     *
+     * Runs once, now. Nothing is stored: the CMS message is fire-and-forget and is not replayed,
+     * so a trigger that cannot run at the moment it arrives is reported and dropped rather than
+     * held for later. Both outcomes go to the player log so "Sent" can be reconciled with what
+     * the screen actually did.
+     */
+    fun triggerInteractivity(interactivityId: String, source: String = SOURCE_ON_DEMAND) {
+        val item = interactivityStore.byId(interactivityId) ?: run {
+            Log.w(TAG, "no interactivity with id '$interactivityId' in the cached payload")
+            logManager.addLog(
+                "player_logs",
+                "Skipped $source trigger $interactivityId: not in this player's interactivity list",
+                LogLevel.WARNING,
+                "",
+            )
+            return
+        }
+        if (!interactivityStore.isAllowedNow(item, currentPlayerTags())) {
+            Log.i(TAG, "'${item.name}' is gated off right now — ignoring $source")
+            logManager.addLog(
+                "player_logs",
+                "Skipped $source trigger '${item.name}' ($interactivityId): restrictions not met",
+                LogLevel.WARNING,
+                "",
+            )
+            return
+        }
+        activate(item, source)
+    }
+
+    private fun activate(item: Interactivity, source: String) {
+        val trigger = interactivityStore.primaryTrigger(item) ?: run {
+            Log.w(TAG, "'${item.name}' has no trigger")
+            return
+        }
+
+        logManager.addLog(
+            "player_logs",
+            "Interactivity '${item.name}' activated by $source (${trigger.triggerType})",
+            LogLevel.INFO,
+            "",
+        )
+
+        // The payload uses lowercase snake_case trigger types. The previous build compared against
+        // "Play" / "Enqueue" / "Stop", so nothing ever matched and every activation fell through
+        // to the unknown branch.
+        when (trigger.triggerType?.trim()?.lowercase()) {
+            TRIGGER_PLAY -> playInteractivity(item, trigger)
+            TRIGGER_STOP -> stopInteractivity(item)
+            // `enqueue` waits for a content boundary even when the screen is free;
+            // `enqueue_and_play` takes the screen straight away if nothing else holds it.
+            TRIGGER_ENQUEUE -> enqueueInteractivity(item, playIfIdle = false)
+            TRIGGER_ENQUEUE_AND_PLAY -> enqueueInteractivity(item, playIfIdle = true)
+            else -> Log.w(TAG, "unknown trigger_type '${trigger.triggerType}' on '${item.name}'")
         }
     }
 
+    private fun playInteractivity(item: Interactivity, trigger: Trigger) {
+        val campaign = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
 
-    private fun playInteractivity(interactivityID: String?) {
-        Log.d(TAG, "playInteractivity: $interactivityID")
-        val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
-        interactivityJson?.let {
-            mPlaylist.handleInteractivity(interactivityJson, interactivityID!!)
-            val campaigns = mPlaylist.getCampaignList()
+        val missing = DownloadHelper.getDownloadableMedia(listOf(campaign), application)
+        if (missing.isNotEmpty()) {
+            // An activation is a live gesture: covering the screen with a progress bar is worse
+            // than doing nothing. Media is prefetched when the payload arrives, so this only
+            // happens if that prefetch has not finished yet — kick it again and drop the trigger.
+            Log.w(TAG, "'${item.name}' missing ${missing.size} file(s) — prefetching, not playing")
+            prefetchInteractivityMedia()
+            return
+        }
 
-            interactivityTimeout(interactivityJson)
+        // Normal playback must not rotate to the next campaign underneath us.
+        cancelDuration()
+        interactivityEndJob?.cancel()
+        interactivityScheduler.cancelIdleTimeout()
 
+        playingInteractivityId = item.id
+        _uiManager.postValue(
+            UIManager.DisplayMedia(campaign, InteractivityCampaignMapper.PLAYBACK_TYPE)
+        )
 
-            val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
-            if (mediaList.isEmpty()) {
+        val seconds = InteractivityCampaignMapper.displayDurationSeconds(campaign.zones, trigger)
+        interactivityEndJob = viewModelScope.launch {
+            delay(seconds * 1000L)
+            onInteractivityFinished(item.id)
+        }
+    }
+
+    private fun onInteractivityFinished(interactivityId: String) {
+        if (playingInteractivityId != interactivityId) return
+        playingInteractivityId = null
+
+        if (drainInteractivityQueue()) return
+
+        // `interactivity_timeout` is the quiet window before the screen goes back to its playlist.
+        // Without one, playback resumes as soon as the content has played out.
+        if (interactivityStore.idleTimeoutItem() != null) {
+            interactivityScheduler.armIdleTimeout { resumeNormalPlayback() }
+        } else {
+            resumeNormalPlayback()
+        }
+    }
+
+    private fun stopInteractivity(item: Interactivity) {
+        Log.i(TAG, "stop trigger from '${item.name}'")
+        interactivityEndJob?.cancel()
+        interactivityScheduler.cancelIdleTimeout()
+        interactivityQueue.clear()
+        playingInteractivityId = null
+        resumeNormalPlayback()
+    }
+
+    private fun enqueueInteractivity(item: Interactivity, playIfIdle: Boolean) {
+        if (playIfIdle && playingInteractivityId == null) {
+            interactivityStore.primaryTrigger(item)?.let { playInteractivity(item, it) }
+            return
+        }
+        interactivityQueue.add(item.id)
+        Log.i(
+            TAG,
+            "queued '${item.name}' (${interactivityQueue.size} waiting, " +
+                "playing=$playingInteractivityId)"
+        )
+    }
+
+    /**
+     * Plays the next queued interactivity, if any. Returns true when it took the screen.
+     *
+     * Called at every content boundary — the end of an interactivity and the end of a campaign —
+     * because a plain `enqueue` must wait for one. Draining only when an interactivity finished
+     * would strand anything queued while the normal playlist was running.
+     */
+    private fun drainInteractivityQueue(): Boolean {
+        if (playingInteractivityId != null) return false
+        val next = interactivityQueue.poll() ?: return false
+        Log.i(TAG, "draining interactivity queue -> $next")
+        triggerInteractivity(next, SOURCE_QUEUE)
+        return playingInteractivityId != null
+    }
+
+    /**
+     * A web app asking to end the content it is playing in (`signage.stopCurrentCampaign()`).
+     *
+     * Advisory. The page says "I am done"; the player decides what that means — finish the
+     * interactivity it is part of, or move the playlist on — so a page can never take the screen
+     * off air, only hand it back.
+     */
+    fun stopCurrentCampaignFromWebApp() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastWebAppStopAt < WEB_APP_STOP_DEBOUNCE_MS) {
+            Log.w(TAG, "ignoring repeated stopCurrentCampaign() within ${WEB_APP_STOP_DEBOUNCE_MS}ms")
+            return
+        }
+        lastWebAppStopAt = now
+
+        Handler(Looper.getMainLooper()).post {
+            val interactivity = playingInteractivityId
+            if (interactivity != null) {
+                // Reuses the normal end-of-interactivity path, so a queued item still gets its
+                // turn and `interactivity_timeout` is still honoured.
+                Log.i(TAG, "web app ended interactivity $interactivity early")
+                logManager.addLog(
+                    "player_logs",
+                    "Web app ended interactivity $interactivity early (stopCurrentCampaign)",
+                    LogLevel.INFO,
+                    "",
+                )
+                interactivityEndJob?.cancel()
+                onInteractivityFinished(interactivity)
+            } else {
+                Log.i(TAG, "web app ended campaign $currentPlayingCampaignId early")
+                logManager.addLog(
+                    "player_logs",
+                    "Web app ended campaign ${currentPlayingCampaignId ?: "?"} early (stopCurrentCampaign)",
+                    LogLevel.INFO,
+                    "",
+                )
+                cancelDuration()
                 displayNextCampaign()
-            } else {
-                _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
-
-                // Wait for media to download, then play interactivity
-                DownloadHelper.downloadMedia(mediaList) { success ->
-                    if (success) {
-                        Log.d(TAG, "Download complete, playing interactivity...")
-                        displayNextCampaign()
-                    } else {
-                        Log.e(TAG, "Media download failed!")
-                    }
-                }
             }
         }
     }
 
-    private fun interactivityTimeout(json: String) {
-        var showTime = 0
-
-        val interactivity = Gson().fromJson(json, InteractivityData::class.java)
-        showTime += interactivity.interactivity
-            .flatMap { it.triggers }
-            .flatMap { it.content }
-            .flatMap { it.zones }
-            .flatMap { it.mediaItems }
-            .sumOf { it.settings?.duration ?: 0 }
-
-        Log.d(TAG, "interactivity timeout : $showTime")
-        startInteractivityTimeout(showTime.toLong())
-    }
-
-    private var interactivityHandler: Handler? = null
-    private var interactivityRunnable: Runnable? = null
-
-    private fun startInteractivityTimeout(showTime: Long) {
-        cancelInteractivityTimeout()
-        interactivityRunnable = Runnable {
-            Log.d(TAG, "interactivity start signage on timeouot")
-
+    /**
+     * Returns the screen to its scheduled playlist.
+     *
+     * Deliberately NOT a [startSignage] call: that re-reads the cached payload, re-registers every
+     * campaign with the scheduler and re-runs the download sweep, all to show content the player
+     * already holds. Resuming the rotation is enough, and it keeps the interruption short.
+     */
+    private fun resumeNormalPlayback() {
+        if (mPlaylist.getCampaignList().isEmpty()) {
             startSignage()
+            return
         }
-
-        interactivityHandler = Handler(Looper.getMainLooper())
-        interactivityHandler?.postDelayed(interactivityRunnable!!, showTime * 1000L)
-    }
-
-    private fun cancelInteractivityTimeout() {
-        interactivityRunnable?.let { interactivityHandler?.removeCallbacks(it) }
+        Handler(Looper.getMainLooper()).post { displayNextCampaign() }
     }
 
     private fun cancelDuration() {
         durationJob?.cancel()
     }
 
-    private val interactivityQueue = mutableListOf<String>() // Queue for interactivity items
+    private fun cancelInteractivityTimeout() {
+        interactivityEndJob?.cancel()
+        interactivityEndJob = null
+        interactivityQueue.clear()
+        playingInteractivityId = null
+        interactivityScheduler.cancelAll()
+    }
 
-    private fun startCampaign() {
-        val currentCampaign = mPlaylist.getCurrentCampaign()
+    /**
+     * Re-reads the payload and re-arms everything that depends on it. Called at session start and
+     * whenever MQTT delivers a new one.
+     */
+    private fun refreshInteractivity() {
+        interactivityStore.invalidate()
+        val items = interactivityStore.all()
+        if (items.isEmpty()) {
+            interactivityScheduler.cancelAll()
+            return
+        }
+        Log.i(TAG, "interactivity: ${items.size} item(s) configured")
+        interactivityScheduler.reschedule()
+        prefetchInteractivityMedia()
+    }
 
-        if (currentCampaign != null) {
-            val hasReachedEndTime = try {
-                restrictionEngine.hasReachedEndTime(currentCampaign.campaign_schedule)
+    /**
+     * Downloads interactivity media ahead of any trigger.
+     *
+     * Interactive content has to appear the instant somebody touches the screen, so it cannot wait
+     * on a download at activation time — and the activation path has no progress UI to show while
+     * it would.
+     */
+    private fun prefetchInteractivityMedia() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val campaigns = interactivityStore.all().mapNotNull { item ->
+                    interactivityStore.primaryTrigger(item)
+                        // A `stop` trigger carries no content by design — mapping it would only
+                        // log a warning about zones it was never meant to have.
+                        ?.takeIf { !it.content.isNullOrEmpty() }
+                        ?.let { InteractivityCampaignMapper.toCampaign(item, it) }
+                }
+                if (campaigns.isEmpty()) return@launch
+
+                val missing = DownloadHelper.getDownloadableMedia(campaigns, application)
+                if (missing.isEmpty()) return@launch
+
+                Log.i(TAG, "prefetching ${missing.size} interactivity file(s)")
+                DownloadManagerHelper.enqueueDownloads(application, missing) { completed, total ->
+                    Log.d(TAG, "interactivity prefetch: $completed/$total")
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Error checking end time: ${e.message}", e)
-                false
-            }
-
-            if (hasReachedEndTime) {
-                Log.i(
-                    TAG,
-                    "🎬 Current campaign ${currentCampaign.campaign_id} has reached end time, finding next scheduled campaign"
-                )
-                displayNextCampaign()
-                return
-            }
-
-            if (!isCampaignScheduled(currentCampaign)) {
-                Log.d(TAG, "🎬 Current campaign is not scheduled, finding next scheduled campaign")
-                displayNextCampaign()
-                return
+                Log.e(TAG, "interactivity prefetch failed: ${e.message}", e)
             }
         }
-
-        Log.i(
-            TAG,
-            "🎬 Current campaign is displaying: ${currentCampaign?.zones?.size} zones (ID: ${currentCampaign?.campaign_id})"
-        )
-
-        val duration = currentCampaign?.campaign_settings?.duration?.toIntOrNull() ?: 0
-        if (duration > 0) {
-            val durationMillis = duration * 1000L
-            Log.d(
-                TAG,
-                "⏳ Campaign duration: $durationMillis ms. Interactivity will play after this."
-            )
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                Log.d(TAG, "Campaign duration complete! Checking interactivity queue.")
-
-                val stillValid = currentCampaign?.let { isCampaignScheduled(it) } ?: false
-                if (!stillValid) {
-                    Log.d(TAG, "🔄 Campaign became invalid during playback, finding next campaign")
-                    displayNextCampaign()
-                    return@postDelayed
-                }
-
-                if (interactivityQueue.isNotEmpty()) {
-                    Log.d(TAG, "Playing enqueued interactivity after campaign ends.")
-                    playNextFromQueue()
-                } else {
-                    Log.d(TAG, "🔄 No interactivity found, restarting campaign.")
-                    displayNextCampaign()
-                }
-            }, durationMillis)
-        } else {
-            Log.e(TAG, "Campaign duration is missing! Skipping timer.")
-        }
     }
 
-
-    private fun enqueueInteractivity(interactivityID: String) {
-        interactivityQueue.add(interactivityID)
-        Log.i(
-            TAG,
-            "📥 Enqueued interactivity: $interactivityID. Queue size: ${interactivityQueue.size}"
-        )
-
-        val isCampaignRunning = isCampaignActive()
-
-        if (!isCampaignRunning) {
-            Log.d(TAG, "No active campaign, playing enqueued interactivity now.")
-            playNextFromQueue()
-        } else {
-            val campaignDuration = getCampaignDurationMillis()
-            Log.d(
-                TAG,
-                "🕒 Campaign is still playing. Interactivity will be played after duration: $campaignDuration ms"
-            )
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                Log.d(TAG, "Campaign duration complete! Checking interactivity queue.")
-                if (interactivityQueue.isNotEmpty()) {
-                    playNextFromQueue()
-                } else {
-                    Log.d(TAG, "No interactivity found, restarting campaign.")
-                    startCampaign()
-                }
-            }, campaignDuration)
-        }
-    }
-
-    private fun getCampaignDurationMillis(): Long {
-        val currentCampaign = mPlaylist.getCurrentCampaign()
-        return (currentCampaign?.campaign_settings?.duration?.toIntOrNull() ?: 0) * 1000L
-    }
-
-    private fun isCampaignActive(): Boolean {
-        val currentCampaign = mPlaylist.getCurrentCampaign()
-        return currentCampaign != null && currentCampaign.campaign_settings.duration.toIntOrNull() ?: 0 > 0
-    }
-
-
-    private fun playNextFromQueue() {
-        if (interactivityQueue.isNotEmpty()) {
-            val nextInteractivity = interactivityQueue.removeAt(0)
-            Log.d(TAG, "Playing interactivity: $nextInteractivity")
-
-            playInteractivity(nextInteractivity)
-
-            // SGX-013: Read actual interactivity duration instead of hardcoded 10000L
-            val interactivityJson = mPref.getString(PREF_DEVICE_INTERACTIVITY)
-            val durationMillis = try {
-                val interactivityData = com.google.gson.Gson().fromJson(interactivityJson, InteractivityData::class.java)
-                val totalDuration = interactivityData?.interactivity
-                    ?.flatMap { it.triggers }
-                    ?.flatMap { it.content }
-                    ?.flatMap { it.zones }
-                    ?.flatMap { it.mediaItems }
-                    ?.sumOf { it.settings?.duration ?: 0 } ?: 0
-                if (totalDuration > 0) totalDuration * 1000L else 10_000L // fallback 10s
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not read interactivity duration, using 10s default: ${e.message}")
-                10_000L
-            }
-            Log.d(TAG, "Interactivity duration: $durationMillis ms")
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                Log.d(TAG, "Interactivity completed. Checking next.")
-
-                if (interactivityQueue.isNotEmpty()) {
-                    playNextFromQueue()
-                } else {
-                    Log.d(TAG, "No more interactivity. Restarting campaign.")
-                    startCampaign()
-                }
-            }, durationMillis)
-        } else {
-            Log.d(TAG, "No enqueued interactivity. Restarting campaign.")
-            startCampaign()
-        }
-    }
-
-
-    private fun checkEnqueuedInteractivity() {
-        if (interactivityQueue.isNotEmpty()) {
-            Log.d(TAG, "▶️ Playing next enqueued interactivity")
-            playNextFromQueue()
-        } else {
-            Log.d(TAG, "⚠️ No enqueued interactivity")
-        }
-    }
-
-    private fun stopInteractivity(interactivityID: String?) {
-        if (interactivityID.isNullOrEmpty()) return
-
-        Log.d(TAG, "🛑 Stopping interactivity for ID: $interactivityID")
-
-        cancelInteractivityTimeout()
-        cancelDuration()
-
-        val isCurrentlyPlaying = interactivityQueue.contains(interactivityID)
-        if (isCurrentlyPlaying) {
-            Log.d(TAG, "🛑 Removing interactivity from queue: $interactivityID")
-            interactivityQueue.remove(interactivityID)
-        }
-
-
-        stopMediaPlayback(interactivityID)
-
-        if (interactivityQueue.isEmpty()) {
-            Log.d(TAG, "🔄 No more interactivity in queue. Restarting campaign.")
-            startCampaign()
-        }
-    }
-
-
-    private fun stopMediaPlayback(interactivityID: String) {
-        Log.d(TAG, "🛑 Stopping media playback for interactivity ID: $interactivityID")
-        startSignage()
-
-
-    }
-
-
-    private fun playAndEnqueue() {
-        // ToDo: Play media and enqueue interactivity
-    }
-
+    private fun currentPlayerTags(): List<String>? =
+        mPlaylist.getCampaignList().flatMap { it.player_tags.orEmpty() }.distinct()
+            .takeIf { it.isNotEmpty() }
 }

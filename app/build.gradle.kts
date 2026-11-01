@@ -66,6 +66,12 @@ android {
         }
     }
 
+    // InteractivityStore and RestrictionEngine log through android.util.Log, which is an empty
+    // stub on the JVM and throws unless unmocked calls are allowed to return defaults.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // Enable code minification and shrinking
