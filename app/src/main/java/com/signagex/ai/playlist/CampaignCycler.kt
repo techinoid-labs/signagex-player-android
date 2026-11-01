@@ -39,6 +39,9 @@ class CampaignCycler {
      * as "the CMS sent an empty playlist", and should discard the blob it passed in.
      */
     fun parse(rawJson: String): Boolean {
+        // No saved playlist is normal before the first campaign is assigned.
+        // Leave any active in-memory campaigns untouched, as with other unconsumed input.
+        if (rawJson.isBlank()) return false
         try {
             val jsonObject = JSONObject(rawJson)
             Log.d(TAG, "Raw JSON: $rawJson")
