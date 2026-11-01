@@ -45,7 +45,6 @@ import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED
 import com.signagex.ai.ui.player.PlayerViewModel.Companion.MQTT_MESSAGE_RECEIVED_DELETE_PLAYER
 import com.signagex.ai.utils.LogEntry
 import com.signagex.ai.utils.LogQueueManager
-import com.signagex.ai.utils.RootUtil
 import com.signagex.ai.utils.Utils
 import com.signagex.ai.utils.Utils.isInternetAvailable
 import dagger.hilt.android.AndroidEntryPoint
@@ -342,6 +341,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     override fun onDestroy() {
         super.onDestroy()
         running.set(false)
+        if (::screenCaptureManager.isInitialized) screenCaptureManager.stop()
         connectionPollJob?.cancel()
         connectionPollJob = null
         try {
@@ -434,28 +434,28 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         when (actionType) {
             is MqttMessageManager.MqttInstantAction.NoActionRequired -> {}
+            is MqttMessageManager.MqttInstantAction.RemoteViewQuality -> {
+                screenCaptureManager.mode = actionType.mode
+                Log.i(TAG, "Remote view mode: ${actionType.mode} (max edge ${actionType.mode.maxEdge}, JPEG ${actionType.mode.jpegQuality})")
+            }
             is MqttMessageManager.MqttInstantAction.StartRemoteView -> startRemoveView()
             is MqttMessageManager.MqttInstantAction.StopRemoteView -> stopRemoteView()
             is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer()
         }
     }
 
+    private var rootCaptureFailed = false
+    private var remoteViewRequested = false
+
     private fun stopRemoteView() {
-        asyncScope.launch {
-            val status = RootUtil.requestRoot()
-            if (status) {
-                screenCaptureManager.stop()
-            } else withContext(Dispatchers.Main) {
-                remoteViewJob?.cancel()
-                remoteViewJob = null
-                mediaProjectionApi?.stop()
-                mediaProjectionApi = null
-                // Stopping a projection invalidates its token, so the next
-                // start_remote_view must ask PlayerActivity for a new one.
-                projectionTokenUsed = true
-                mediaProjectionApiPermissions = false
-            }
-        }
+        remoteViewRequested = false
+        screenCaptureManager.stop()
+        remoteViewJob?.cancel()
+        remoteViewJob = null
+        mediaProjectionApi?.stop()
+        mediaProjectionApi = null
+        projectionTokenUsed = true
+        mediaProjectionApiPermissions = false
     }
 
     private fun subscribeToPlayerCodeTopic(topic: String) {
@@ -506,36 +506,35 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         })
     }
 
-    /**
-     * SGX-FTV: remote view now runs on Fire TV as well.
-     *
-     * The old code bailed out on every Amazon device. Fire OS 7 (Android 9) *does* ship
-     * SystemUI's MediaProjectionPermissionActivity, so MediaProjection itself works — what
-     * a Fire TV Stick lacks is a touchscreen to confirm the consent dialog, and root for
-     * the `screencap` path. The dialog is handled with no user interaction by either:
-     *   - the PROJECT_MEDIA app-op pre-granted over ADB (SystemUI returns RESULT_OK and
-     *     never draws the dialog), or
-     *   - GestureDispatchService clicking "Start now" for us.
-     */
+    /** Try real root capture once, then use the existing Android consent flow on failure. */
     private fun startRemoveView() {
-        asyncScope.launch {
-            val status = RootUtil.requestRoot()
-            if (status) {
-                screenCaptureManager.start(1000)
-                screenCaptureManager.setOnScreenshotCapturedListener(object :
-                    ScreenCaptureManager.IScreenshotListener {
-                    override fun onCaptured(base64: String) {
-                        val topic = mPref.getString(PREF_DEVICE_CODE)
-                        topic?.let { mqttClientHelper.publishScreenshot(topic, base64) }
-                    }
-                })
-            } else if (::data.isInitialized && result_code == Activity.RESULT_OK && !projectionTokenUsed) {
-                try {
-                    Handler(Looper.getMainLooper()).post { startMediaProjection() }
-                } catch (e: Exception) {
-                    Log.e(TAG, "startRemoveView: ", e)
-                }
-            } else {
+        remoteViewRequested = true
+        if (mediaProjectionApi != null && remoteViewJob?.isActive == true) return
+        if (rootCaptureFailed) {
+            requestProjectionFallback()
+            return
+        }
+        screenCaptureManager.setOnScreenshotCapturedListener(object : ScreenCaptureManager.IScreenshotListener {
+            override fun onCaptured(base64: String) {
+                mPref.getString(PREF_DEVICE_CODE)?.let { mqttClientHelper.publishScreenshot(it, base64) }
+            }
+        })
+        screenCaptureManager.start(1000) { reason ->
+            withContext(Dispatchers.Main) {
+                rootCaptureFailed = true
+                Log.w(TAG, "Remote view: $reason; falling back to MediaProjection")
+                logManager.addLog("player_logs", "Remote view: $reason; requesting Android screen capture",
+                    com.signagex.ai.utils.LogLevel.WARNING, "")
+                requestProjectionFallback()
+            }
+        }
+    }
+
+    private fun requestProjectionFallback() {
+        if (!remoteViewRequested) return
+        if (::data.isInitialized && result_code == Activity.RESULT_OK && !projectionTokenUsed) {
+            startMediaProjection()
+        } else {
                 // First run, or the previous projection was stopped: no usable token left.
                 if (!Utils.isProjectMediaPreGranted(this@MqttClientService) &&
                     !isAccessibilityServiceEnabled(this@MqttClientService)
@@ -556,18 +555,18 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 Log.i(TAG, "remote view: requesting a fresh screen-capture token")
                 LocalBroadcastManager.getInstance(this@MqttClientService)
                     .sendBroadcast(Intent(ACTION_REQUEST_PROJECTION))
-            }
         }
-
     }
 
     private fun startMediaProjection() {
+        if (!remoteViewRequested) return
         if (!::data.isInitialized || result_code != Activity.RESULT_OK) {
             Log.w(TAG, "startMediaProjection: no screen-capture token available")
             return
         }
 
         try {
+            screenCaptureManager.stop()
             // Never stack two projections (or two collectors) on top of each other.
             remoteViewJob?.cancel()
             remoteViewJob = null
@@ -594,7 +593,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             getBitmapFlow().collect { bitmap ->
                 Log.i(TAG, "bitmap received --- $bitmap")
                 val topic = mPref.getString(PREF_DEVICE_CODE)
-                val base64 = screenCaptureManager.convertBitmapToBase64(bitmap, 2)
+                val base64 = screenCaptureManager.convertBitmapToBase64(bitmap)
                 base64?.let { image ->
                     topic?.let { mqttClientHelper.publishScreenshot(topic, image) }
                 }
@@ -604,11 +603,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     private fun getBitmapFlow(): Flow<Bitmap> {
         var lastBitmap: Bitmap? = null
+        var lastMode: com.signagex.ai.data.screencapture.RemoteViewMode? = null
 
         return messagePublisher
             .sample(2 * 1000)
             .filter { bitmap ->
-                if (lastBitmap == null || !bitmap.sameAs(lastBitmap)) {
+                val frameMode = screenCaptureManager.mode
+                if (lastMode != frameMode || lastBitmap == null || !bitmap.sameAs(lastBitmap)) {
+                    lastMode = frameMode
                     // SGX-FTV: free the previous reference copy — a 1080p ARGB_8888 copy is
                     // ~8 MB, and leaking one per frame is what pushed the 1 GB Fire TV Stick
                     // into GC thrash / OOM.

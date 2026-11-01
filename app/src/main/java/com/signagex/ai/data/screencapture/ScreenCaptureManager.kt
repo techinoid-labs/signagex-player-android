@@ -12,17 +12,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 
 class ScreenCaptureManager(context: Context) {
     private var captureJob: Job? = null
+    @Volatile var mode: RemoteViewMode = RemoteViewMode.LOW
 
     private val cacheDir: File? = context.getExternalFilesDir(null)
-    private val screenshotFile: File = File(cacheDir, "screenshot.png")
 
-    private var lastBitmap: Bitmap? = null
 
     private var onScreenshotCaptured: IScreenshotListener? = null
     fun setOnScreenshotCapturedListener(listener: IScreenshotListener) {
@@ -33,14 +31,43 @@ class ScreenCaptureManager(context: Context) {
         fun onCaptured(base64: String)
     }
 
-    fun start(intervalMillis: Long) {
+    fun start(intervalMillis: Long, onFailure: suspend (String) -> Unit) {
         captureJob?.cancel()
-        lastBitmap = null
-
         captureJob = CoroutineScope(Dispatchers.IO).launch {
-            while (isActive) {
-                takeScreenshot(screenshotFile)
-                delay(intervalMillis)
+            var previous: Bitmap? = null
+            var previousMode: RemoteViewMode? = null
+            try {
+                while (isActive) {
+                    val file = File.createTempFile("remote-capture-", ".png", cacheDir)
+                    val bitmap = try {
+                        // No interactive stdin: a rejected su cannot leave us writing to a dead pipe.
+                        val path = "'" + file.absolutePath.replace("'", "'\"'\"'") + "'"
+                        val exit = CaptureProcess.run(
+                            ProcessBuilder("su", "-c", "screencap -p $path").start(), 5_000L
+                        )
+                        check(exit == 0) { "Root screencap exited with code $exit" }
+                        BitmapFactory.decodeFile(file.absolutePath)
+                            ?: error("Root screencap produced no valid image")
+                    } finally {
+                        file.delete()
+                    }
+                    val frameMode = mode
+                    if (previousMode != frameMode || previous == null || !bitmap.sameAs(previous)) {
+                        convertBitmapToBase64(bitmap, frameMode)?.let { onScreenshotCaptured?.onCaptured(it) }
+                    }
+                    previous?.recycle()
+                    previous = bitmap
+                    previousMode = frameMode
+                    delay(intervalMillis)
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                onFailure("Root screen capture timed out after 5 seconds")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFailure(e.message ?: "Root screen capture failed")
+            } finally {
+                previous?.recycle()
             }
         }
     }
@@ -49,55 +76,22 @@ class ScreenCaptureManager(context: Context) {
         captureJob?.cancel()
         captureJob = null
         onScreenshotCaptured = null
-        lastBitmap = null
     }
 
-    private fun takeScreenshot(screenshotFile: File) {
-        try {
-            val process = Runtime.getRuntime().exec("su")
-            val outputStream = DataOutputStream(process.outputStream)
-
-            outputStream.writeBytes("screencap -p ${screenshotFile.absolutePath}\n")
-            outputStream.writeBytes("exit\n")
-
-            outputStream.flush()
-            process.waitFor()
-
-            if (screenshotFile.exists() && screenshotFile.length() > 0) {
-                val bitmap = BitmapFactory.decodeFile(screenshotFile.absolutePath) ?: return
-
-                if (hasBitmapChanged(currentBitmap = bitmap)) {
-                    val base64 = convertBitmapToBase64(bitmap)
-                    base64?.let { onScreenshotCaptured?.onCaptured(base64) }
-                }
-
-                this.lastBitmap = bitmap
+    fun convertBitmapToBase64(bitmap: Bitmap, frameMode: RemoteViewMode = mode): String? {
+        val (width, height) = frameMode.dimensions(bitmap.width, bitmap.height)
+        val scaled = if (width == bitmap.width && height == bitmap.height) bitmap
+            else Bitmap.createScaledBitmap(bitmap, width, height, true)
+        return try {
+            ByteArrayOutputStream().use { output ->
+                if (!scaled.compress(JPEG, frameMode.jpegQuality, output)) return null
+                Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    fun convertBitmapToBase64(bitmap: Bitmap, quality: Int = 80): String? {
-        val arrayOutputStream = ByteArrayOutputStream()
-
-        try {
-            // Ensure quality is within valid range (0-100)
-            val validQuality = quality.coerceIn(0, 100)
-            bitmap.compress(JPEG, validQuality, arrayOutputStream)
-            val base64 = Base64.encodeToString(arrayOutputStream.toByteArray(), Base64.DEFAULT)
-            arrayOutputStream.close()
-            return base64
         } catch (e: IOException) {
-            e.printStackTrace()
-            return null
+            android.util.Log.w("ScreenCaptureManager", "Remote view encoding failed", e)
+            null
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
         }
     }
-
-    private fun hasBitmapChanged(currentBitmap: Bitmap): Boolean {
-        return lastBitmap?.let { !it.sameAs(currentBitmap) } ?: true
-    }
-
 }
-
-

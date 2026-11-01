@@ -192,6 +192,8 @@ class MqttMessageManager(val context: Context) {
                     return MqttInstantAction.NoActionRequired
                 }
 
+                InputAction.HIGH_RES -> return MqttInstantAction.RemoteViewQuality(com.signagex.ai.data.screencapture.RemoteViewMode.HIGH)
+                InputAction.LOW_RES -> return MqttInstantAction.RemoteViewQuality(com.signagex.ai.data.screencapture.RemoteViewMode.LOW)
                 START_REMOTE_VIEW -> return MqttInstantAction.StartRemoteView
                 STOP_REMOTE_VIEW -> return MqttInstantAction.StopRemoteView
                 ACTION_DELETE -> return MqttInstantAction.DeletePlayer
@@ -282,6 +284,7 @@ class MqttMessageManager(val context: Context) {
     }
 
     sealed class MqttInstantAction {
+        data class RemoteViewQuality(val mode: com.signagex.ai.data.screencapture.RemoteViewMode) : MqttInstantAction()
         data object StartRemoteView : MqttInstantAction()
         data object StopRemoteView : MqttInstantAction()
         data object NoActionRequired : MqttInstantAction()
