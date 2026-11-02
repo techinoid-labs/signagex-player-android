@@ -27,9 +27,13 @@ object PlayerConfig {
     @Volatile var current: Setting = Setting()
         private set
 
+    /** Set by MqttClientService to report each applied revision (`settings_applied`). */
+    @Volatile var onUpdate: ((Setting) -> Unit)? = null
+
     fun update(context: Context, setting: Setting?) {
         val next = setting ?: Setting()
         current = next
+        onUpdate?.invoke(next)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().apply {
             // Absent means "never configured": the player has always opened on boot.
@@ -56,9 +60,13 @@ object PlayerConfig {
     val hideHelpfulMessages: Boolean get() = current.hide_no_campaign_messages == true
     val dataSaving: Boolean get() = current.content_update_interval?.data_saving_mode == true
 
-    /** Minutes between safety-net content syncs, or null when not configured. */
-    val syncIntervalMinutes: Int?
-        get() = current.content_update_interval?.interval?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    /**
+     * Seconds between content checks, or null for realtime only. Stored in seconds (the contract
+     * shared with the Linux player); never more often than once a minute.
+     */
+    val syncIntervalSeconds: Int?
+        get() = current.content_update_interval?.interval?.trim()?.toIntOrNull()
+            ?.takeIf { it > 0 }?.coerceAtLeast(60)
 
     /**
      * Whether new content may be downloaded right now: the network restriction and the
@@ -66,6 +74,8 @@ object PlayerConfig {
      */
     fun downloadsAllowed(context: Context, now: Calendar = Calendar.getInstance()): Boolean {
         val cui = current.content_update_interval ?: return true
+        // Data savings mode pauses new downloads; cached content keeps playing.
+        if (cui.data_saving_mode == true) return false
         val ranges = ScheduleWindow.parse(cui.schedule)
         if (ranges.isNotEmpty() && !ScheduleWindow.isInsideAny(ranges, now)) return false
         return when (cui.download_restrictions?.trim()?.lowercase()) {

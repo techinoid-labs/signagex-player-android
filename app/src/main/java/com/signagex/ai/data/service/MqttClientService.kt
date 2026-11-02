@@ -222,6 +222,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         mqttMessageManager = MqttMessageManager(this)
         playerInformation = PlayerInformation(this)
+        com.signagex.ai.data.settings.PlayerConfig.onUpdate = ::reportConfiguration
         resourceUsageCollector = ResourceUsageCollector(this)
         playerStateStore = PlayerStateStore(this)
 
@@ -518,8 +519,38 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    /** Cached: `su` takes seconds on some boxes, and root does not come and go. */
+    private val rooted by lazy { com.signagex.ai.data.ShellExecutor.run("id") }
+    private var lastReportedRevision = 0
+
+    /**
+     * `settings_applied` for each new configuration revision, so Player Configuration can show
+     * "Settings applied" (see ConfigurationReport). Fire-and-forget, never retained.
+     */
+    private fun reportConfiguration(setting: com.signagex.ai.domain.Setting) {
+        val revision = setting.configuration_revision ?: return
+        if (revision <= lastReportedRevision) return
+        asyncScope.launch(IO) {
+            val topic = mPref.getString(PREF_DEVICE_CODE).orEmpty()
+            if (topic.isEmpty() || !mqttClientHelper.isConnected()) return@launch
+            val message = com.signagex.ai.data.settings.ConfigurationReport
+                .applied(setting, Utils.isFireTVDevice(application), rooted) ?: return@launch
+            lastReportedRevision = revision
+            mqttClientHelper.publish(topic, message.toString(), retained = false)
+            Log.i(TAG, "settings_applied: revision $revision")
+        }
+    }
+
     private fun publishPlayerInformation(topic: String) {
         val playerInfoJson = playerInformation.collectPlayerInformation()
+        try {
+            playerInfoJson.put(
+                "capabilities",
+                com.signagex.ai.data.settings.ConfigurationReport.capabilities(Utils.isFireTVDevice(application), rooted),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "capabilities not added: ${e.message}")
+        }
         Log.i(TAG, "publishPlayerInformation: $playerInfoJson")
         mqttClientHelper.publish(topic, playerInfoJson.toString(), onSuccess = {
             Log.i(TAG, "Successfully published player information to topic: $topic")
@@ -694,14 +725,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             var lastRequestAt = android.os.SystemClock.elapsedRealtime()
             while (isActive) {
                 delay(30_000L)
-                val minutes = com.signagex.ai.data.settings.PlayerConfig.syncIntervalMinutes ?: continue
+                val seconds = com.signagex.ai.data.settings.PlayerConfig.syncIntervalSeconds ?: continue
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastRequestAt < minutes * 60_000L || !mqttClientHelper.isConnected()) continue
+                if (now - lastRequestAt < seconds * 1000L || !mqttClientHelper.isConnected()) continue
                 lastRequestAt = now
                 try {
                     val request = JSONObject().put("action", "request_playback").put("sender", "android")
                     mqttClientHelper.publish(topic, request.toString(), retained = false)
-                    Log.i(TAG, "content sync: requested playback ($minutes min interval)")
+                    Log.i(TAG, "content sync: requested playback (${seconds}s interval)")
                 } catch (e: Exception) {
                     Log.w(TAG, "content sync request failed: ${e.message}")
                 }

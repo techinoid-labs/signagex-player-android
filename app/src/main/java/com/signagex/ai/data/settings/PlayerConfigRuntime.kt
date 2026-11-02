@@ -46,6 +46,7 @@ class PlayerConfigRuntime(
     private var lastBrightness: Int? = UNSET
     private var downloadsWereAllowed: Boolean? = null
     private var volumeDriftSince: Long? = null
+    private var brightnessDriftSince: Long? = null
     private val tickLock = Mutex()
 
     fun start() {
@@ -73,6 +74,7 @@ class PlayerConfigRuntime(
     fun onSettingsChanged() {
         lastBrightness = UNSET
         volumeDriftSince = null
+        brightnessDriftSince = null
         scope.launch(Dispatchers.IO) { tick(Calendar.getInstance()) }
     }
 
@@ -81,6 +83,7 @@ class PlayerConfigRuntime(
         evaluateWorkingHours(setting, now)
         applyBrightness(setting, now)
         enforceVolumeTimeout(setting)
+        enforceBrightnessTimeout(setting)
         checkRebootSchedule(setting, now)
         checkDownloadWindow()
     }
@@ -115,6 +118,30 @@ class PlayerConfigRuntime(
             Log.i(TAG, "volume was changed on the device $timeoutMinutes min ago — restoring $target%")
             PlayerSettings.setVolume(target)
             volumeDriftSince = null
+        }
+    }
+
+    /**
+     * Brightness → "Restore brightness after N minutes" (manual mode): a change made on the
+     * device returns to the configured level. Only checkable where the system level is
+     * writable — elsewhere the player window's own level already wins.
+     */
+    private fun enforceBrightnessTimeout(setting: Setting) {
+        val brightness = setting.brightness ?: return
+        val level = brightness.value ?: return
+        val minutes = brightness.timeout ?: 0
+        if (brightness.mode.equals("schedule", ignoreCase = true) || minutes <= 0 ||
+            !PlayerSettings.canWriteSystemSettings() || PlayerSettings.isBrightnessAt(level)
+        ) {
+            brightnessDriftSince = null
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val since = brightnessDriftSince ?: now.also { brightnessDriftSince = it }
+        if (now - since >= minutes * 60_000L) {
+            Log.i(TAG, "brightness was changed on the device $minutes min ago — restoring $level%")
+            PlayerSettings.setBrightnessLevel(level)
+            brightnessDriftSince = null
         }
     }
 

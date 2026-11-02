@@ -78,7 +78,6 @@ object PlayerSettings {
 
         applyAudio(settings)
 
-        settings.brightness?.timeout?.takeIf { it > 0 }?.let { setScreenOffTimeout(it) }
 
         settings.touch_feedback?.let { showTouches ->
             touchCircleView.setTouchFeedbackEnabled(showTouches)
@@ -168,13 +167,15 @@ object PlayerSettings {
         }
     }
 
-    private fun setScreenOffTimeout(timeoutMs: Int) {
-        if (!canWriteSystemSettings()) return
-        try {
-            Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, timeoutMs)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to set screen-off timeout", e)
-        }
+    /**
+     * True when the system brightness is at [percent], or cannot be read (nothing to restore).
+     * Used by the brightness timeout: a change made on the device returns to the configured level.
+     */
+    fun isBrightnessAt(percent: Int): Boolean = try {
+        val current = Settings.System.getInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        kotlin.math.abs(current - percent.coerceIn(0, 100) * 255 / 100) <= 3
+    } catch (_: Exception) {
+        true
     }
 
     /**

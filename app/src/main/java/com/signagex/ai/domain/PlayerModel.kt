@@ -97,6 +97,8 @@ data class Setting(
     val logo: Logo? = null,
     val working_schedule: WorkingSchedule? = null,
     val content_update_interval: ContentUpdateInterval? = null,
+    /** Bumped by the backend on every save; echoed back in `settings_applied`. */
+    val configuration_revision: Int? = null,
 )
 
 /**
@@ -134,7 +136,7 @@ data class OffHoursContent(
 )
 
 data class ContentUpdateInterval(
-    /** Minutes between safety-net syncs, as a string. MQTT pushes stay realtime regardless. */
+    /** Seconds between content checks, or "realtime". MQTT pushes stay realtime regardless. */
     val interval: String? = null,
     /** `none` / empty (any network), `wifi` or `wired`. */
     val download_restrictions: String? = null,
@@ -166,6 +168,7 @@ data class Brightness(
     val value: Int? = null,
     /** `manual` or `schedule`. */
     val mode: String? = null,
+    /** Minutes before a brightness change made on the device returns to [value]; manual only. */
     val timeout: Int? = null,
     val schedule: List<BrightnessSlot>? = null,
 )

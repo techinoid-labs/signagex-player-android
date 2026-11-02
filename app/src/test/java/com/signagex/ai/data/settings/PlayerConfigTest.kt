@@ -222,3 +222,28 @@ class AnimUtilsNormalizeTest {
         org.junit.Assert.assertNull(com.signagex.ai.data.AnimUtils.normalize(null))
     }
 }
+
+class ConfigurationReportTest {
+    @org.junit.Test
+    fun `reports each configured setting for the revision`() {
+        val setting = com.signagex.ai.domain.Setting(
+            volume = 30, apply_app_updates = true, configuration_revision = 7,
+            working_schedule = com.signagex.ai.domain.WorkingSchedule(
+                type = "custom", off_hours = com.signagex.ai.domain.OffHours(mode = "display_off"),
+            ),
+        )
+        val rooted = ConfigurationReport.applied(setting, fireTv = false, rooted = true)!!
+        org.junit.Assert.assertEquals("settings_applied", rooted.getString("action"))
+        org.junit.Assert.assertEquals(7, rooted.getInt("revision"))
+        val results = rooted.getJSONObject("results")
+        org.junit.Assert.assertEquals("applied", results.getJSONObject("volume").getString("status"))
+        org.junit.Assert.assertFalse(results.has("brightness"))
+
+        val plain = ConfigurationReport.applied(setting, fireTv = true, rooted = false)!!.getJSONObject("results")
+        org.junit.Assert.assertEquals("unsupported", plain.getJSONObject("volume").getString("status"))
+        org.junit.Assert.assertEquals("unsupported", plain.getJSONObject("apply_app_updates").getString("status"))
+        org.junit.Assert.assertTrue(plain.getJSONObject("working_schedule").getString("message").contains("black screen"))
+
+        org.junit.Assert.assertNull(ConfigurationReport.applied(com.signagex.ai.domain.Setting(volume = 1), false, true))
+    }
+}
