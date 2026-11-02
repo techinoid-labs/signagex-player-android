@@ -41,19 +41,7 @@ class ScreenCaptureManager(context: Context) {
             try {
                 while (isActive) {
                     val capturedAt = System.currentTimeMillis()
-                    val file = File.createTempFile("remote-capture-", ".png", cacheDir)
-                    val bitmap = try {
-                        // No interactive stdin: a rejected su cannot leave us writing to a dead pipe.
-                        val path = "'" + file.absolutePath.replace("'", "'\"'\"'") + "'"
-                        val exit = CaptureProcess.run(
-                            ProcessBuilder("su", "-c", "screencap -p $path").start(), 5_000L
-                        )
-                        check(exit == 0) { "Root screencap exited with code $exit" }
-                        BitmapFactory.decodeFile(file.absolutePath)
-                            ?: error("Root screencap produced no valid image")
-                    } finally {
-                        file.delete()
-                    }
+                    val bitmap = captureRootFrame()
                     val frameMode = mode
                     if (previousMode != frameMode || previous == null || !bitmap.sameAs(previous) || android.os.SystemClock.elapsedRealtime() - lastSent >= 2000) {
                         lastSent = android.os.SystemClock.elapsedRealtime()
@@ -73,6 +61,27 @@ class ScreenCaptureManager(context: Context) {
             } finally {
                 previous?.recycle()
             }
+        }
+    }
+
+    /**
+     * One frame of the rendered screen through root `screencap` — what viewers see, video
+     * planes included. Throws when the device is not rooted or the capture fails/times out.
+     * Shared by remote view and proof-of-play screenshots.
+     */
+    suspend fun captureRootFrame(): Bitmap {
+        val file = File.createTempFile("remote-capture-", ".png", cacheDir)
+        return try {
+            // No interactive stdin: a rejected su cannot leave us writing to a dead pipe.
+            val path = "'" + file.absolutePath.replace("'", "'\"'\"'") + "'"
+            val exit = CaptureProcess.run(
+                ProcessBuilder("su", "-c", "screencap -p $path").start(), 5_000L
+            )
+            check(exit == 0) { "Root screencap exited with code $exit" }
+            BitmapFactory.decodeFile(file.absolutePath)
+                ?: error("Root screencap produced no valid image")
+        } finally {
+            file.delete()
         }
     }
 

@@ -200,6 +200,25 @@ class MqttMessageManager(val context: Context) {
                     return MqttInstantAction.NoActionRequired
                 }
 
+                InputAction.CAPTURE_PROOF_SCREENSHOT -> {
+                    val data = jsonObject.optJSONObject("data")
+                    Log.i(TAG, "capture_proof_screenshot received")
+                    return MqttInstantAction.CaptureProofScreenshot(
+                        requestId = data.optStringOrNull("request_id"),
+                        campaignId = data.optStringOrNull("campaign_id"),
+                    )
+                }
+
+                InputAction.PROOF_SCREENSHOT_SCHEDULE -> {
+                    val data = jsonObject.optJSONObject("data")
+                    Log.i(TAG, "proof_screenshot_schedule received: $data")
+                    return MqttInstantAction.ProofScreenshotSchedule(
+                        intervalMinutes = data?.optInt("interval_minutes", 0) ?: 0,
+                        until = data.optStringOrNull("until"),
+                        campaignId = data.optStringOrNull("campaign_id"),
+                    )
+                }
+
                 InputAction.CLICK -> {
                     execute(InputAction.getClick(jsonObject))
                     return MqttInstantAction.NoActionRequired
@@ -296,6 +315,12 @@ class MqttMessageManager(val context: Context) {
         InteractivityMatcher.parse(mPref.getString(PREF_DEVICE_INTERACTIVITY).orEmpty())
             .any { item -> item.keyPress.orEmpty().any { it.trim().equals(text, ignoreCase = true) } }
 
+    /** `optString` turns JSON null into the text "null"; the CMS sends `"campaign_id": null`. */
+    private fun JSONObject?.optStringOrNull(name: String): String? {
+        if (this == null || isNull(name)) return null
+        return optString(name).takeIf { it.isNotBlank() }
+    }
+
     private fun setupPlayer(message: String) {
         mPref.putString(PREF_DEVICE_DETAILS, message)
         // Kept current even when the player screen is not open; see PlayerConfig.
@@ -318,5 +343,11 @@ class MqttMessageManager(val context: Context) {
         data object StopRemoteView : MqttInstantAction()
         data object NoActionRequired : MqttInstantAction()
         data object DeletePlayer : MqttInstantAction()
+        data class CaptureProofScreenshot(val requestId: String?, val campaignId: String?) : MqttInstantAction()
+        data class ProofScreenshotSchedule(
+            val intervalMinutes: Int,
+            val until: String?,
+            val campaignId: String?,
+        ) : MqttInstantAction()
     }
 }

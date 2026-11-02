@@ -14,6 +14,12 @@ enum class InputAction(val command: String?) {
     /** CMS "Run now" for an on-demand interactivity. Carries `data.interactivity_id`. */
     RUN_INTERACTIVITY(null),
 
+    /** Proof-of-play screenshot now. Carries `data.request_id`, `data.campaign_id`. */
+    CAPTURE_PROOF_SCREENSHOT(null),
+
+    /** Proof-of-play screenshot timer. Carries `data.interval_minutes`, `data.until`, `data.campaign_id`. */
+    PROOF_SCREENSHOT_SCHEDULE(null),
+
     START_REMOTE_VIEW(null), STOP_REMOTE_VIEW(null), HIGH_RES(null), LOW_RES(null),
     CLICK(null), UNKNOWN(null);
 

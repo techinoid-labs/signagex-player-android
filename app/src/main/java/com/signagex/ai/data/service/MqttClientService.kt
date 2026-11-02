@@ -29,6 +29,7 @@ import com.signagex.ai.R
 import com.signagex.ai.ResourceUsageCollector
 import com.signagex.ai.data.mqtt.MqttClientHelper
 import com.signagex.ai.data.mqtt.MqttMessageManager
+import com.signagex.ai.data.pop.ProofScreenshotManager
 import com.signagex.ai.data.projection.MediaProjectionApi
 import com.signagex.ai.data.receiver.AccountRemovedBroadcaster
 import com.signagex.ai.data.receiver.AccountRemovedBroadcaster.AccountReceiver
@@ -84,6 +85,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     @Inject
     lateinit var logManager: LogQueueManager
+
+    @Inject
+    lateinit var proofScreenshotManager: ProofScreenshotManager
 
     private var logSendingJob: Job? = null
 
@@ -227,6 +231,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         playerStateStore = PlayerStateStore(this)
 
         screenCaptureManager = ScreenCaptureManager(this)
+        // Proof-of-play screenshot timer survives reboots until its `until`.
+        proofScreenshotManager.restoreSchedule()
         registerPlayerStateReceiver()
         registerContentAppliedReceiver()
         createSession()
@@ -454,6 +460,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             is MqttMessageManager.MqttInstantAction.StartRemoteView -> startRemoveView()
             is MqttMessageManager.MqttInstantAction.StopRemoteView -> stopRemoteView()
             is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer()
+            is MqttMessageManager.MqttInstantAction.CaptureProofScreenshot ->
+                proofScreenshotManager.captureOnRequest(actionType.requestId, actionType.campaignId)
+            is MqttMessageManager.MqttInstantAction.ProofScreenshotSchedule ->
+                proofScreenshotManager.applySchedule(
+                    actionType.intervalMinutes, actionType.until, actionType.campaignId,
+                )
         }
     }
 
