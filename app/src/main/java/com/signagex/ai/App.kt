@@ -14,6 +14,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         com.signagex.ai.data.diagnostics.IncidentReporter.install(this)
+        com.signagex.ai.data.diagnostics.ConnectivityHistory.install(this)
 
         // SGX-FTV: re-arm our accessibility service on every process start. Fire OS has no UI
         // to enable it, and the platform wipes the Settings.Secure entry whenever the package

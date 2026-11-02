@@ -16,7 +16,7 @@
     <string name="exit_dialog_exit">Exit Player</string>
     <string name="exit_dialog_logo_description">Organisation logo</string>
     <string name="exit_dialog_countdown">Resuming playback in %1$ds</string>
-    <string name="exit_dialog_no_organization">No organisation details yet — this player has not received a response from the CMS.</string>
+    <string name="exit_dialog_no_organization">Organisation details are not available in the CMS response.</string>
     <string name="exit_dialog_label_player_name">Player Name</string>
     <string name="exit_dialog_label_player_code">Player Code</string>
     <string name="exit_dialog_label_paired">Paired</string>

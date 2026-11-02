@@ -12,6 +12,7 @@ class IncidentStore(private val directory: File, private val capacity: Int = 32)
     @Synchronized
     fun save(report: IncidentReport) {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create incident directory" }
+        directory.listFiles { f -> f.extension == "tmp" }?.forEach { it.delete() }
         val file = File(directory, "${report.event_id}.json")
         val temporary = File(directory, "${report.event_id}.tmp")
         FileOutputStream(temporary).use { stream ->
@@ -19,7 +20,7 @@ class IncidentStore(private val directory: File, private val capacity: Int = 32)
             stream.fd.sync()
         }
         check(temporary.renameTo(file)) { "Cannot commit incident" }
-        files().dropLast(capacity).forEach { it.delete() }
+        files().dropLast(capacity).forEach { it.delete(); inFlight.remove(it.nameWithoutExtension) }
     }
 
     private fun files() = directory.listFiles { f -> f.extension == "json" }
@@ -36,9 +37,9 @@ class IncidentStore(private val directory: File, private val capacity: Int = 32)
 
     /** A missing callback is retried after a minute; duplicate deliveries retain event_id. */
     @Synchronized
-    fun flush(topic: String, now: Long, publish: (String, () -> Unit, () -> Unit) -> Unit) {
+    fun flush(topic: String, now: Long, maxReports: Int = Int.MAX_VALUE, publish: (String, () -> Unit, () -> Unit) -> Unit) {
         if (topic.isBlank()) return
-        pending().filter { it.player_code == topic || it.player_code.isBlank() }.forEach { report ->
+        pending().filter { it.player_code == topic || it.player_code.isBlank() }.take(maxReports).forEach { report ->
             val started = inFlight[report.event_id]
             if (started != null && now - started < 60_000) return@forEach
             inFlight[report.event_id] = now
@@ -80,4 +81,5 @@ data class IncidentReport(
     val type: String = "ERROR",
     val name: String = incident_type,
     val schema_version: Int = 1,
+    val diagnostic_details: Map<String, String> = emptyMap(),
 )

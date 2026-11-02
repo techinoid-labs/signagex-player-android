@@ -86,6 +86,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
                     // Update connection status
                     isConnected = true
+                    com.signagex.ai.data.diagnostics.ConnectivityHistory.connected(reconnect)
                     initialRetryCount = 0  // Reset retry counter on successful connect
 
                     val jsonObject = JSONObject()
@@ -105,6 +106,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     // Calculate total connection time
                     totalConnectedTime += System.currentTimeMillis() - timeConnectedStart
                     isConnected = false
+                    com.signagex.ai.data.diagnostics.ConnectivityHistory.disconnected(cause)
                     onConnectionLost(cause)
                 }
 
@@ -145,6 +147,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 }
 
                 override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    com.signagex.ai.data.diagnostics.ConnectivityHistory.connectFailed(exception, initialRetryCount + 1)
                     Log.e(
                         TAG,
                         "Failed to connect to broker: ${asyncActionToken.client.clientId}",
