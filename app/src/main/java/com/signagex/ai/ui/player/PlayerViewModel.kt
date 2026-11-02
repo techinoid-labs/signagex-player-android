@@ -29,8 +29,13 @@ import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_D
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
 import com.signagex.ai.data.restriction.CampaignScheduler
 import com.signagex.ai.data.restriction.RestrictionEngine
+import com.signagex.ai.data.settings.DisplayPower
+import com.signagex.ai.data.settings.PlayerConfig
+import com.signagex.ai.data.settings.PlayerConfigRuntime
+import com.signagex.ai.data.settings.WorkingHours
 import com.signagex.ai.data.service.MqttClientService
 import com.signagex.ai.domain.PlayerModel
+import com.signagex.ai.domain.Setting
 import com.signagex.ai.domain.StopReason
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.interactivity.Interactivity
@@ -67,6 +72,13 @@ class PlayerViewModel @Inject constructor(
         private const val TAG = "PlayerViewModel"
         const val MQTT_MESSAGE_RECEIVED = "mqtt.message.received"
         const val MQTT_MESSAGE_RECEIVED_DELETE_PLAYER = "mqtt.message.received.delete.player"
+
+        /**
+         * The cached device details (pairing state + Player Configuration) changed, from either
+         * `player/connection` or MQTT `action_setup_player`. Unlike [MQTT_MESSAGE_RECEIVED] it does
+         * not restart playback unless the pairing or stop state moved.
+         */
+        const val DEVICE_DETAILS_CHANGED = "device.details.changed"
 
         /** `trigger_type` values, exactly as the CMS spells them on the wire. */
         private const val TRIGGER_PLAY = "play"
@@ -112,6 +124,9 @@ class PlayerViewModel @Inject constructor(
             val campaign: com.signagex.ai.domain.model.campaign.Campaign,
             val playbackType: String,
         ) : UIManager()
+
+        /** Outside the working schedule (Player Configuration → Schedule). */
+        data class OffHoursScreen(val state: WorkingHours.State.Closed) : UIManager()
     }
 
     // SGX-008: Backing property is private — external access only via uiObserver()
@@ -121,6 +136,30 @@ class PlayerViewModel @Inject constructor(
     @Volatile private var receiversRegistered = false
     private val networkReceiver = NetworkReceiver(this)
     private var durationJob: Job? = null
+
+    /** Time-based Player Configuration: working hours, brightness, volume timeout, reboot, downloads. */
+    private val configRuntime by lazy {
+        PlayerConfigRuntime(
+            context = application,
+            scope = viewModelScope,
+            onWorkingHoursChanged = ::onWorkingHoursChanged,
+            onDownloadWindowOpened = { if (downloadsDeferred) startSignage() },
+        )
+    }
+
+    /**
+     * Non-null while the screen is outside its working schedule. Evaluated directly rather than
+     * read from the runtime's last tick, so a player that boots at night never flashes content
+     * before the first tick lands.
+     */
+    private val closedState: WorkingHours.State.Closed?
+        get() = WorkingHours.evaluate(PlayerConfig.current.working_schedule) as? WorkingHours.State.Closed
+
+    /** Set when the download policy held back media; cleared when the window opens. */
+    @Volatile private var downloadsDeferred = false
+
+    /** paired/action/reason/code of the details last routed, so a settings-only change does not restart playback. */
+    private var lastRouting: String? = null
 
     // Current playing campaign ID for tracking
     private var currentPlayingCampaignId: String? = null
@@ -196,6 +235,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        configRuntime.stop()
         cancelDuration()
         cancelInteractivityTimeout()
 
@@ -216,6 +256,7 @@ class PlayerViewModel @Inject constructor(
 
     fun startSession(activity: android.app.Activity? = null) {
         startSignage(activity = activity)
+        configRuntime.start()
         registerReceiver()
         startService()
         refreshInteractivity()
@@ -279,18 +320,8 @@ class PlayerViewModel @Inject constructor(
             return
         }
 
-        if (data.settings != null) {
-           if (!Utils.isFireTVDevice(application)) {
-               Log.i(TAG, "device is not firStick apply settings ....")
-               PlayerSettings.applySettings(data.settings, activity)
-           }
-            data.settings.screen_rotation?.let {
-                val rotation = data.settings.screen_rotation
-              if (!Utils.isFireTVDevice(application)) {
-                  _uiManager.value = UIManager.ApplyRotation(rotation)
-              }
-            }
-        }
+        lastRouting = routingOf(data)
+        applyConfig(data.settings, activity)
 
         // Branch on `paired`, never on `action` alone: `action_setup_player` comes back both
         // for an unknown device that must show a pairing code AND for a healthy provisioned
@@ -300,6 +331,9 @@ class PlayerViewModel @Inject constructor(
             _uiManager.value = UIManager.ShowParingScreen(data.player_code)
             return
         }
+
+        // Outside working hours nothing plays; the playlist is picked up again when they open.
+        closedState?.let { showOffHours(it, force = true); return }
 
         val playlistResponse = mPref.getString(PREF_DEVICE_PLAYLIST)
         Log.d(TAG, "playlist_details $playlistResponse")
@@ -347,7 +381,14 @@ class PlayerViewModel @Inject constructor(
             }
 
             val mediaList = DownloadHelper.getDownloadableMedia(campaigns, application)
-            if (mediaList.isEmpty()) {
+            downloadsDeferred = mediaList.isNotEmpty() && !PlayerConfig.downloadsAllowed(application)
+            if (downloadsDeferred) {
+                // Connectivity → download schedule / network restriction: keep playing what is
+                // already on disk; the runtime calls startSignage() when the window opens.
+                Log.i(TAG, "downloads deferred by policy (${mediaList.size} file(s)) — playing cached content")
+                logManager.addLog("player_logs", "Downloads deferred by download schedule or network restriction", LogLevel.INFO, "")
+                displayNextCampaign()
+            } else if (mediaList.isEmpty()) {
                 displayNextCampaign()
                 if (fromBroadCast) verifyWebAppUpdates(campaigns)
             } else {
@@ -411,6 +452,8 @@ class PlayerViewModel @Inject constructor(
                     startSignage(true)
                 }
 
+                DEVICE_DETAILS_CHANGED -> onDeviceDetailsChanged()
+
                 MqttMessageManager.INTERACTIVITY_RECEIVED -> refreshInteractivity()
 
                 MqttMessageManager.REMOTE_KEY_PRESS -> {
@@ -461,6 +504,7 @@ class PlayerViewModel @Inject constructor(
         val intentFilter = IntentFilter()
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
+        intentFilter.addAction(DEVICE_DETAILS_CHANGED)
         intentFilter.addAction(MqttMessageManager.INTERACTIVITY_RECEIVED)
         intentFilter.addAction(MqttMessageManager.REMOTE_KEY_PRESS)
         intentFilter.addAction(MqttMessageManager.SUPPRESS_KEY_TRIGGERS)
@@ -483,6 +527,10 @@ class PlayerViewModel @Inject constructor(
         // scheduled campaign in on top of a trigger the viewer just activated.
         if (playingInteractivityId != null) {
             Log.i(TAG, "interactivity $playingInteractivityId is on screen — deferring campaign rotation")
+            return
+        }
+        if (closedState != null) {
+            Log.i(TAG, "outside working hours — not rotating campaigns")
             return
         }
         // The end of a campaign is the content boundary a queued `enqueue` has been waiting for.
@@ -575,7 +623,7 @@ class PlayerViewModel @Inject constructor(
         var index = startIndex
         while (checkedCount < campaigns.size) {
             val campaign = campaigns[index]
-            if (isCampaignScheduled(campaign)) {
+            if (isCampaignScheduled(campaign) && (!downloadsDeferred || isFullyDownloaded(campaign))) {
                 mPlaylist.setCampaignIndex(index)
                 Log.d(TAG, "Found scheduled campaign at index $index: ${campaign.campaign_name}")
                 return campaign
@@ -587,6 +635,9 @@ class PlayerViewModel @Inject constructor(
         Log.w(TAG, "No scheduled campaigns found after checking all ${campaigns.size} campaigns")
         return null
     }
+
+    private fun isFullyDownloaded(campaign: Campaign): Boolean =
+        DownloadHelper.getDownloadableMedia(listOf(campaign), application).isEmpty()
 
     private fun isCampaignPaused(): Boolean? {
         val currentCampaign = mPlaylist.getCurrentCampaign()
@@ -612,6 +663,89 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+
+    // ====================================================================== configuration
+
+    private fun routingOf(data: PlayerModel): String =
+        listOf(data.paired, data.action.orEmpty(), data.reason.orEmpty(), data.player_code).joinToString("|")
+
+    /**
+     * Applies Player Configuration. Device-level settings (volume, brightness, rotation, touch
+     * feedback) are skipped on Fire TV, which does not let apps change them; everything the app
+     * itself controls — schedule, logo, transitions, video and web view modes, downloads — is
+     * honoured everywhere.
+     */
+    private fun applyConfig(settings: Setting?, activity: android.app.Activity? = null) {
+        PlayerConfig.update(application, settings)
+        if (settings != null && !Utils.isFireTVDevice(application)) {
+            PlayerSettings.applySettings(settings, activity)
+            settings.screen_rotation?.takeIf { it.isNotBlank() }?.let {
+                _uiManager.value = UIManager.ApplyRotation(it)
+            }
+        }
+        configRuntime.onSettingsChanged()
+    }
+
+    /**
+     * New device details. A settings-only change is applied in place: re-running
+     * [startSignage] would restart the playlist from its first item for, say, a volume tweak.
+     */
+    private fun onDeviceDetailsChanged() {
+        val details = mPref.getString(PREF_DEVICE_DETAILS)
+        val data = try {
+            Gson().fromJson(details, PlayerModel::class.java)
+        } catch (e: Exception) {
+            null
+        } ?: return startSignage(true)
+
+        if (routingOf(data) != lastRouting) {
+            startSignage(true)
+            return
+        }
+        Log.i(TAG, "settings changed — applying without restarting playback")
+        // Read before applyConfig, which posts ApplyRotation over the current screen state.
+        val wasNoContent = _uiManager.value is UIManager.NoContentScreen
+        restrictionEngine.mergePlayerIdentity(
+            tags = data.data?.tags,
+            name = data.data?.name ?: data.player_name,
+            os = data.data?.osversion ?: data.platform,
+        )
+        applyConfig(data.settings)
+        // The no-content screen reads the logo and "hide helpful messages" when it is created.
+        if (wasNoContent) _uiManager.value = UIManager.NoContentScreen
+    }
+
+    /** The off-hours screen last put up; not read from _uiManager, which ApplyRotation overwrites. */
+    private var shownOffHours: WorkingHours.State.Closed? = null
+
+    /**
+     * [force] re-shows an identical screen: startSignage() may have replaced it (pairing, a
+     * resume). The tick and settings changes pass false, so a looping off-hours video is not
+     * restarted every time settings arrive.
+     */
+    private fun showOffHours(state: WorkingHours.State.Closed, force: Boolean = false) {
+        if (!force && shownOffHours == state) return
+        shownOffHours = state
+        _uiManager.value = UIManager.OffHoursScreen(state)
+    }
+
+    private fun onWorkingHoursChanged(state: WorkingHours.State) {
+        when (state) {
+            is WorkingHours.State.Closed -> {
+                logManager.addLog("player_logs", "Outside working hours — ${state.mode.wire}", LogLevel.INFO, "")
+                stopCurrentCampaignGracefully()
+                showOffHours(state)
+                if (state.mode == WorkingHours.Mode.DISPLAY_OFF) DisplayPower.sleep(viewModelScope)
+                else DisplayPower.wake(viewModelScope)
+            }
+            WorkingHours.State.Open -> {
+                shownOffHours = null
+                logManager.addLog("player_logs", "Working hours started — resuming playback", LogLevel.INFO, "")
+                DisplayPower.wake(viewModelScope)
+                startSignage()
+            }
+        }
+    }
 
     // ====================================================================== interactivity
 
@@ -644,6 +778,7 @@ class PlayerViewModel @Inject constructor(
      * activity can stop the event from travelling further.
      */
     fun onKeyPress(key: String): Boolean {
+        if (closedState != null) return false
         if (SystemClock.elapsedRealtime() < suppressKeyTriggersUntil) {
             Log.d(TAG, "ignoring key '$key' — remote typing in progress")
             return false
@@ -660,6 +795,7 @@ class PlayerViewModel @Inject constructor(
      * region, so the activity can swallow the gesture instead of letting it reach content.
      */
     fun onTouch(touchX: Float, touchY: Float, screenWidth: Int, screenHeight: Int): Boolean {
+        if (closedState != null) return false
         val match = interactivityStore
             .matchTouch(touchX, touchY, screenWidth, screenHeight, currentPlayerTags())
             ?: return false

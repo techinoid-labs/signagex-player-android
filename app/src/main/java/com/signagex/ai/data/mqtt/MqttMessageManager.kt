@@ -121,12 +121,30 @@ class MqttMessageManager(val context: Context) {
 
         Log.d(TAG, "No interactivity data found.")
         val payload = jsonObject.toString()
+        // A backend re-send (`resend: true`: coming online, or the periodic content sync from
+        // Connectivity → content update interval) of the playlist the screen already holds.
+        // Acting on it would restart playback every interval. Real publishes never skip.
+        if (jsonObject.optBoolean("resend") && isSamePlaylist(mPref.getString(PREF_DEVICE_PLAYLIST), data)) {
+            Log.i(TAG, "playlist unchanged — not restarting playback")
+            return
+        }
         mPref.putString(PREF_DEVICE_PLAYLIST, payload)
         // SGX-050: stamp "content change at" only when the playlist really differs.
         // The CMS re-pushes the same playlist on unrelated events, so stamping every
         // arrival would turn the CMS column into "last push received at".
         playerStateStore.onPlaylistReceived(payload)
         sendBroadCast()
+    }
+
+    /** Same campaigns as the cached payload — the envelope (ids, timestamps) may differ. */
+    private fun isSamePlaylist(cached: String?, data: JSONObject): Boolean {
+        if (cached.isNullOrEmpty()) return false
+        return try {
+            val old = JSONObject(cached).optJSONObject("data") ?: return false
+            old.optJSONArray("playerCampaigns")?.toString() == data.optJSONArray("playerCampaigns")?.toString()
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun sendBroadCast() {
@@ -280,7 +298,18 @@ class MqttMessageManager(val context: Context) {
 
     private fun setupPlayer(message: String) {
         mPref.putString(PREF_DEVICE_DETAILS, message)
-        sendBroadCast()
+        // Kept current even when the player screen is not open; see PlayerConfig.
+        try {
+            val settings = com.google.gson.Gson()
+                .fromJson(message, com.signagex.ai.domain.PlayerModel::class.java)?.settings
+            if (settings != null) com.signagex.ai.data.settings.PlayerConfig.update(context, settings)
+        } catch (e: Exception) {
+            Log.w(TAG, "setup_player settings unreadable: ${e.message}")
+        }
+        // Details, not a playlist: the view model applies settings in place and only restarts
+        // playback when pairing or the stop state changed.
+        LocalBroadcastManager.getInstance(context)
+            .sendBroadcast(Intent(com.signagex.ai.ui.player.PlayerViewModel.DEVICE_DETAILS_CHANGED))
     }
 
     sealed class MqttInstantAction {

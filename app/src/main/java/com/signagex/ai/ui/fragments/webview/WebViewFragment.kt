@@ -88,6 +88,7 @@ class WebViewFragment : BaseFragment() {
 
     private fun setupWebView() {
         webView?.apply {
+            applyRenderingMode()
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
