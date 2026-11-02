@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import com.signagex.ai.R
+import com.signagex.ai.data.settings.BrandingLogo
 import com.signagex.ai.ui.fragments.nocontent.NoContentFragment
 
 class ConnectingFragment : Fragment() {
@@ -24,6 +25,7 @@ class ConnectingFragment : Fragment() {
 
         val message = arguments?.getString(ARG_MESSAGE)
         Log.d(TAG, "connection fragment : $message")
+        BrandingLogo.apply(view.findViewById(R.id.imageView2))
 
     }
 

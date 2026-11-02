@@ -70,17 +70,82 @@ data class PlayerDetails(
     val timezone: String? = null,
 ) : Serializable
 
+/**
+ * Player Configuration, as the CMS stores it (players/utils/player-settings.util.ts on the
+ * backend validates the same shapes).
+ *
+ * Every field is nullable on purpose: null means "the CMS never set this", which is not the
+ * same as 0/false. Non-null Kotlin types made Gson fill absent fields with 0 and false, so a
+ * screen whose volume had never been configured was muted by its own pairing response.
+ */
 data class Setting(
-    val volume: Int,
-    val reboot: Reboot?,
-    val brightness: Brightness?,
-    val screen_rotation: String?,
-    val mute_audio: Boolean,
-    val touch_feedback: Boolean,
-    val network_reset: Boolean,
-    val keep_screen_powered_on: String?,
-    val hide_no_campaign_messages: Boolean
+    val volume: Int? = null,
+    val volume_timeout: Int? = null,
+    val mute_audio: Boolean? = null,
+    val reboot: Reboot? = null,
+    val brightness: Brightness? = null,
+    val screen_rotation: String? = null,
+    val touch_feedback: Boolean? = null,
+    val network_reset: Boolean? = null,
+    val keep_screen_powered_on: String? = null,
+    val hide_no_campaign_messages: Boolean? = null,
+    val launch_on_boot: Boolean? = null,
+    val apply_app_updates: Boolean? = null,
+    val use_html5_webview: Boolean? = null,
+    val safe_video_mode: Boolean? = null,
+    val disable_transitions: Boolean? = null,
+    val logo: Logo? = null,
+    val working_schedule: WorkingSchedule? = null,
+    val content_update_interval: ContentUpdateInterval? = null,
+)
 
+/**
+ * One time range. [days] is a Sunday-first string of seven 0/1 flags ("0111110" is Monday to
+ * Friday) and arrives either bare or as a one-element list, so it is kept as raw JSON and
+ * read through [com.signagex.ai.data.settings.ScheduleWindow].
+ */
+data class ScheduleSlot(
+    val days: com.google.gson.JsonElement? = null,
+    val from: String? = null,
+    val to: String? = null,
+)
+
+data class WorkingSchedule(
+    /** `always` or `custom`. Absent on documents saved before the type was stored. */
+    val type: String? = null,
+    val schedule: List<ScheduleSlot>? = null,
+    val off_hours: OffHours? = null,
+)
+
+data class OffHours(
+    /** `display_off`, `black_screen`, `message`, `content` or `continue`. */
+    val mode: String? = null,
+    val message: String? = null,
+    val content_id: String? = null,
+    /** Resolved by the backend: what to loop when [mode] is `content`. */
+    val content: OffHoursContent? = null,
+)
+
+data class OffHoursContent(
+    val id: String? = null,
+    val name: String? = null,
+    val kind: String? = null,
+    val url: String? = null,
+)
+
+data class ContentUpdateInterval(
+    /** Minutes between safety-net syncs, as a string. MQTT pushes stay realtime regardless. */
+    val interval: String? = null,
+    /** `none` / empty (any network), `wifi` or `wired`. */
+    val download_restrictions: String? = null,
+    val data_saving_mode: Boolean? = null,
+    /** Download windows. Empty means downloads may run at any time. */
+    val schedule: List<ScheduleSlot>? = null,
+)
+
+data class Logo(
+    val url: String? = null,
+    val remove: Boolean? = null,
 )
 
 data class DefaultSettings(
@@ -90,13 +155,23 @@ data class DefaultSettings(
     val other_media_default_volume: String,
 ) : Serializable
 
+/** [day] is `none`, `daily` or a weekday name; [time] is "HH:mm" local time. */
 data class Reboot(
-    val day: String?,
-    val time: String?
+    val day: String? = null,
+    val time: String? = null,
 )
 
 data class Brightness(
-    val value: Int,
-    val mode: String?,
-    val timeout: Int?
+    /** 0-100. Null: leave the device's brightness alone. */
+    val value: Int? = null,
+    /** `manual` or `schedule`. */
+    val mode: String? = null,
+    val timeout: Int? = null,
+    val schedule: List<BrightnessSlot>? = null,
+)
+
+data class BrightnessSlot(
+    val from: String? = null,
+    val to: String? = null,
+    val value: Int? = null,
 )

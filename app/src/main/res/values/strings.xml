@@ -45,4 +45,9 @@
     <!-- Small footer so support can identify the box. Deliberately NOT a pairing prompt. -->
     <string name="stop_player_code">Player code: %1$s</string>
 
+    <!-- Outside working hours (Player Configuration → Schedule). %1$s is a time, e.g. 09:00. -->
+    <string name="off_hours_opens_today">Opens today at %1$s</string>
+    <string name="off_hours_opens_tomorrow">Opens tomorrow at %1$s</string>
+    <!-- %1$s weekday name, %2$s time -->
+    <string name="off_hours_opens_on">Opens %1$s at %2$s</string>
 </resources>

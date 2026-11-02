@@ -116,6 +116,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private val CHANNEL_ID = "ForegroundServiceChannel"
 
     companion object {
+        /** Data savings mode: how often queued logs are uploaded. */
+        private const val DATA_SAVING_LOG_INTERVAL_MS = 15 * 60_000L
+        /** First auto-update check, once the session has settled. */
+        private const val APP_UPDATE_FIRST_CHECK_MS = 2 * 60_000L
+        private const val APP_UPDATE_INTERVAL_MS = 6 * 60 * 60_000L
+
         // SGX-010: Replace deprecated ActivityManager.getRunningServices() with a simple AtomicBoolean flag
         private val running = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -485,6 +491,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             // This is the guaranteed post-session-creation point, avoiding the race with onStartCommand().
             startLogSendingTimerCoroutine(topic, 10_000L)
             startSendingResourceUsagePeriodically(topic)
+            startContentSyncLoop(topic)
+            startAppUpdateLoop()
         }, onFailed = {
             Log.d(TAG, "Failed to subscribe to topic: $topic")
         })
@@ -669,6 +677,49 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     }
 
     private var resourceUsageJob: Job? = null
+    private var contentSyncJob: Job? = null
+    private var appUpdateJob: Job? = null
+
+    /**
+     * Connectivity → "Content update interval": every N minutes ask the backend to re-send
+     * this screen's playback (`request_playback`). MQTT pushes stay realtime; this only repairs
+     * a push the screen missed. The re-send is marked `resend: true`, and MqttMessageManager
+     * ignores it when the playlist is unchanged, so playback is not restarted.
+     */
+    private fun startContentSyncLoop(topic: String) {
+        if (contentSyncJob?.isActive == true) return
+        contentSyncJob = asyncScope.launch {
+            // Re-read every 30 s rather than sleeping a whole interval, so changing the
+            // interval in the CMS takes effect at once instead of after the old one ran out.
+            var lastRequestAt = android.os.SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(30_000L)
+                val minutes = com.signagex.ai.data.settings.PlayerConfig.syncIntervalMinutes ?: continue
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRequestAt < minutes * 60_000L || !mqttClientHelper.isConnected()) continue
+                lastRequestAt = now
+                try {
+                    val request = JSONObject().put("action", "request_playback").put("sender", "android")
+                    mqttClientHelper.publish(topic, request.toString(), retained = false)
+                    Log.i(TAG, "content sync: requested playback ($minutes min interval)")
+                } catch (e: Exception) {
+                    Log.w(TAG, "content sync request failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Settings → "Automatically apply available app updates": shortly after start, then every few hours. */
+    private fun startAppUpdateLoop() {
+        if (appUpdateJob?.isActive == true) return
+        appUpdateJob = asyncScope.launch {
+            delay(APP_UPDATE_FIRST_CHECK_MS)
+            while (isActive) {
+                com.signagex.ai.data.settings.AppUpdater.checkAndInstall(applicationContext)
+                delay(APP_UPDATE_INTERVAL_MS)
+            }
+        }
+    }
 
     private fun startLogSendingTimerCoroutine(topic: String, interval: Long = 5000L) {
         // SGX-027: Guard against duplicate timers — cancel existing before starting new.
@@ -678,8 +729,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
         logSendingJob?.cancel()
         logSendingJob = CoroutineScope(IO).launch {
+            var lastSentAt = 0L
             while (isActive) {
-                sendPendingLogsToMqtt(topic)
+                // Connectivity → data savings mode: logs go out in one batch every 15 minutes
+                // instead of every few seconds. Nothing is dropped; the queue just waits.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!com.signagex.ai.data.settings.PlayerConfig.dataSaving || now - lastSentAt >= DATA_SAVING_LOG_INTERVAL_MS) {
+                    sendPendingLogsToMqtt(topic)
+                    lastSentAt = now
+                }
                 delay(interval)
             }
         }
@@ -709,8 +767,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             try {
                 while (isActive) {
                     try {
-                        if (mqttClientHelper.isConnected()) sendResourceUsageToMqtt(topic)
-                        Log.i(TAG, "Resources send successfully to $topic")
+                        if (com.signagex.ai.data.settings.PlayerConfig.dataSaving) {
+                            Log.d(TAG, "data savings mode — resource usage not reported")
+                        } else if (mqttClientHelper.isConnected()) {
+                            sendResourceUsageToMqtt(topic)
+                            Log.i(TAG, "Resources send successfully to $topic")
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error in resource usage collection cycle: ${e.message}", e)
                     }
@@ -903,7 +965,11 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         Log.i(TAG, "player/connection changed: [$lastBehaviourSignature] -> [$signature]")
         lastBehaviourSignature = signature
-        sendBroadCast()
+        // Kept current here too: the player screen may not be open (launch on boot off), and
+        // data saving, the sync interval and auto-update are all read from this service.
+        com.signagex.ai.data.settings.PlayerConfig.update(this, player.settings)
+        LocalBroadcastManager.getInstance(this)
+            .sendBroadcast(Intent(com.signagex.ai.ui.player.PlayerViewModel.DEVICE_DETAILS_CHANGED))
     }
 
     /**

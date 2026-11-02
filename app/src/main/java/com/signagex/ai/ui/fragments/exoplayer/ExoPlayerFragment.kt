@@ -48,8 +48,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         // from anywhere, which is also why the CMS `ratio` setting has never reached video.
         applyVideoFit(media?.settings?.ratio)
 
-        val renderersFactory = DefaultRenderersFactory(requireContext())
-            .setEnableDecoderFallback(true)
+        val renderersFactory = SafeVideoMode.apply(DefaultRenderersFactory(requireContext()))
 
         mExoPlayer = ExoPlayer.Builder(requireContext())
             .setRenderersFactory(renderersFactory)

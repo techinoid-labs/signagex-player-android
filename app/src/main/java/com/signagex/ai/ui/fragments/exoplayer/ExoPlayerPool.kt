@@ -130,8 +130,7 @@ object ExoPlayerPool {
                 return null
             }
 
-            val renderersFactory = DefaultRenderersFactory(context)
-                .setEnableDecoderFallback(true)
+            val renderersFactory = SafeVideoMode.apply(DefaultRenderersFactory(context))
                 // SGX-042: Prefer software decoders when memory is tight.
                 // Software decoders use less memory than hardware codecs but more CPU.
                 .setExtensionRendererMode(

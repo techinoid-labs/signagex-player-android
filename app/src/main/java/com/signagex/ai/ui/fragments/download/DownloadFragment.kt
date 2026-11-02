@@ -65,6 +65,7 @@ class DownloadFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         // Ensure view is visible
         view.visibility = View.VISIBLE
+        com.signagex.ai.data.settings.BrandingLogo.apply(view.findViewById(R.id.imgLogo))
 
         // SGX-037: Register network listener for auto-resume on reconnect
         DownloadManagerHelper.registerNetworkListener(requireContext())

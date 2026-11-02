@@ -49,6 +49,8 @@ import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ConnectingScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DisplayMedia
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DownloadingScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.NoContentScreen
+import com.signagex.ai.ui.player.PlayerViewModel.UIManager.OffHoursScreen
+import com.signagex.ai.ui.fragments.offhours.OffHoursFragment
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ShowParingScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.StoppedScreen
 import com.signagex.ai.utils.LocationPermissionHelper
@@ -99,7 +101,12 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var mMainUI: ConstraintLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Never restore saved fragments. Zone fragments live in containers created per campaign
+        // (ZoneManager.createLayout), so after a process death — an in-place update relaunching
+        // the player, a low-memory kill — the framework restored a ZoneFragment into a container
+        // that did not exist yet and crashed ("No view found for id 0x1"). Everything on screen
+        // is rebuilt from the view model on resume anyway.
+        super.onCreate(null)
         setContentView(R.layout.activity_main)
 
         // Keep the display awake (and turn it on) while the player is showing. Signage
@@ -120,7 +127,9 @@ class PlayerActivity : AppCompatActivity() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         PlayerSettings.init(applicationContext, touchCircleView)
-       if (!Utils.isFireTVDevice(this)) PlayerSettings.checkAndRequestWriteSettingsPermission(this)
+        // No WRITE_SETTINGS prompt here any more: it covered the content on every launch of a
+        // box nobody stands in front of. PlayerSettings grants it through root when it can and
+        // otherwise sets brightness on this window, which needs no permission.
 
         acquireLocationPermission()
 
@@ -156,6 +165,7 @@ class PlayerActivity : AppCompatActivity() {
                 is ApplyRotation -> handleRotation(uiState.rotation)
                 is DownloadingScreen -> downloadingScreen(uiState.mediaList)
                 is DisplayMedia -> displayMedia(uiState.campaign)
+                is OffHoursScreen -> displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
             }
         }
 
@@ -384,7 +394,14 @@ class PlayerActivity : AppCompatActivity() {
     private fun displayMedia(campaign: Campaign) {
         currentCampaignId = campaign.campaign_id
         currentCampaignResolution = campaign.resolution
-        removeAllFragments(supportFragmentManager)
+        // Two displays can land back to back (a playlist push right after start-up). The zone
+        // fragments of the first were still pending when the second removed their container,
+        // and the framework then crashed attaching them ("No view found for id 0x1"). Settle
+        // every pending transaction and remove the old fragments synchronously first.
+        supportFragmentManager.executePendingTransactions()
+        supportFragmentManager.beginTransaction().apply {
+            supportFragmentManager.fragments.forEach { remove(it) }
+        }.commitNowAllowingStateLoss()
         frameLayout.removeAllViews()
 
         // SGX-017: COMPOSITION_RESOLUTION_THRESHOLD (625px) gates the composition renderer.

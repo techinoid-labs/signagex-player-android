@@ -7,6 +7,8 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import com.signagex.ai.R
+import com.signagex.ai.data.settings.BrandingLogo
+import com.signagex.ai.data.settings.PlayerConfig
 
 class NoContentFragment : Fragment() {
 
@@ -23,6 +25,13 @@ class NoContentFragment : Fragment() {
 
         val message = arguments?.getString(ARG_MESSAGE)
         Log.d(TAG, "no-content fragment : $message")
+
+        BrandingLogo.apply(view.findViewById(R.id.imageView2))
+        // Settings → "Hide helpful messages": the logo alone, no "No Scheduled Content" text.
+        val hide = PlayerConfig.hideHelpfulMessages
+        listOf(R.id.textView, R.id.textView2).forEach {
+            view.findViewById<View>(it).visibility = if (hide) View.GONE else View.VISIBLE
+        }
 
     }
 

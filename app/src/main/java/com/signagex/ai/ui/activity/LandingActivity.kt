@@ -37,6 +37,7 @@ class LandingActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.splalsh_screen)
+        com.signagex.ai.data.settings.BrandingLogo.apply(findViewById(R.id.brandLogo))
         // Turn the screen on and keep it awake from the very first activity, so the
         // display is never asleep during the splash → player transition on boxes with a
         // very short screen_off_timeout.

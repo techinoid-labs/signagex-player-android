@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import com.signagex.ai.R
+import com.signagex.ai.data.settings.BrandingLogo
 import com.signagex.ai.domain.StopReason
 
 /**
@@ -37,6 +38,7 @@ class StoppedFragment : Fragment() {
         // ONLY place the new value can be seen is here.
         Log.i(TAG, "player stopped — reason='$rawReason' resolved=$reason code=$playerCode")
 
+        BrandingLogo.apply(view.findViewById(R.id.stoppedLogo))
         view.findViewById<TextView>(R.id.stoppedTitle).setText(reason.titleRes)
         view.findViewById<TextView>(R.id.stoppedMessage).setText(reason.messageRes)
 

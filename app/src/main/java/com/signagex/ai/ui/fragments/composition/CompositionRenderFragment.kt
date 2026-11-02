@@ -1,5 +1,6 @@
 package com.signagex.ai.ui.fragments.composition
 
+import com.signagex.ai.ui.fragments.webview.applyRenderingMode
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
@@ -44,6 +45,7 @@ class CompositionRenderFragment : BaseFragment() {
 
     private fun setupWebView() {
         webView?.apply {
+            applyRenderingMode()
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
