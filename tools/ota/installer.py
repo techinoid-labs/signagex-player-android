@@ -56,7 +56,13 @@ class Device:
         if self.adb('shell', 'id', '-u') == '0':
             xml = self.adb('exec-out', 'cat', path)
         else:
-            xml = self.adb('exec-out', 'su', '-c', 'cat ' + path)
+            try:
+                xml = self.adb('exec-out', 'su', '-c', 'cat ' + path)
+            except subprocess.CalledProcessError:
+                xml = ''
+            if not xml.lstrip().startswith('<'):
+                # Rockchip Android 11 uses the numeric-UID form of su.
+                xml = self.adb('exec-out', 'su', '0', 'cat', path)
         values = {v.get('name'): v.text for v in ET.fromstring(xml)}
         details = json.loads(values.get('device.details') or '{}')
         if values.get('device.details.code') != self.code or details.get('paired') is not True:
