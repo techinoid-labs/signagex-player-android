@@ -17,9 +17,10 @@ import java.io.IOException
 
 class ScreenCaptureManager(context: Context) {
     private var captureJob: Job? = null
+    val isRunning: Boolean get() = captureJob?.isActive == true
     @Volatile var mode: RemoteViewMode = RemoteViewMode.LOW
 
-    private val cacheDir: File? = context.getExternalFilesDir(null)
+    private val cacheDir: File = context.cacheDir
 
 
     private var onScreenshotCaptured: IScreenshotListener? = null
@@ -28,7 +29,7 @@ class ScreenCaptureManager(context: Context) {
     }
 
     interface IScreenshotListener {
-        fun onCaptured(base64: String)
+        fun onCaptured(base64: String, capturedAt: Long)
     }
 
     fun start(intervalMillis: Long, onFailure: suspend (String) -> Unit) {
@@ -36,8 +37,10 @@ class ScreenCaptureManager(context: Context) {
         captureJob = CoroutineScope(Dispatchers.IO).launch {
             var previous: Bitmap? = null
             var previousMode: RemoteViewMode? = null
+            var lastSent = 0L
             try {
                 while (isActive) {
+                    val capturedAt = System.currentTimeMillis()
                     val file = File.createTempFile("remote-capture-", ".png", cacheDir)
                     val bitmap = try {
                         // No interactive stdin: a rejected su cannot leave us writing to a dead pipe.
@@ -52,8 +55,9 @@ class ScreenCaptureManager(context: Context) {
                         file.delete()
                     }
                     val frameMode = mode
-                    if (previousMode != frameMode || previous == null || !bitmap.sameAs(previous)) {
-                        convertBitmapToBase64(bitmap, frameMode)?.let { onScreenshotCaptured?.onCaptured(it) }
+                    if (previousMode != frameMode || previous == null || !bitmap.sameAs(previous) || android.os.SystemClock.elapsedRealtime() - lastSent >= 2000) {
+                        lastSent = android.os.SystemClock.elapsedRealtime()
+                        convertBitmapToBase64(bitmap, frameMode)?.let { onScreenshotCaptured?.onCaptured(it, capturedAt) }
                     }
                     previous?.recycle()
                     previous = bitmap

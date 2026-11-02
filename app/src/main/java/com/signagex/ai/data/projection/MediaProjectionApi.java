@@ -160,6 +160,8 @@ public class MediaProjectionApi extends ScreenProjection {
         }
     }
 
+    private Runnable onStopped;
+    public void setOnStoppedListener(Runnable listener) { onStopped = listener; }
     private class MediaProjectionStopCallback extends MediaProjection.Callback {
         @Override
         public void onStop() {
@@ -169,7 +171,9 @@ public class MediaProjectionApi extends ScreenProjection {
                 if (mImageReader != null) { mImageReader.setOnImageAvailableListener(null, null); mImageReader.close(); mImageReader = null; }
                 if (mOrientationChangeCallback != null) mOrientationChangeCallback.disable();
 
+                isActive = false;
                 mMediaProjection.unregisterCallback(MediaProjectionStopCallback.this);
+                if (onStopped != null) { Runnable listener = onStopped; onStopped = null; listener.run(); }
             });
         }
     }
@@ -197,6 +201,8 @@ public class MediaProjectionApi extends ScreenProjection {
     }
 
     private void stopProjection() {
+        onStopped = null;
+        isActive = false;
         if (getHandler() != null) getHandler().post(() -> {
             if (mVirtualDisplay != null) { mVirtualDisplay.release(); mVirtualDisplay = null; }
             if (mImageReader != null) { mImageReader.setOnImageAvailableListener(null, null); mImageReader.close(); mImageReader = null; }

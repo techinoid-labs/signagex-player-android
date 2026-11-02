@@ -6,6 +6,7 @@ val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
+val remoteViewPublicKey = localProperties.getProperty("remote.view.public.key") ?: System.getenv("REMOTE_VIEW_PUBLIC_KEY") ?: ""
 val localApiHost: String = localProperties.getProperty("local.api.host") ?: "192.168.100.91"
 val localApiPort: String = localProperties.getProperty("local.api.port") ?: "3001"
 val localMqttPort: String = localProperties.getProperty("local.mqtt.port") ?: "1883"
@@ -24,10 +25,11 @@ android {
 
     defaultConfig {
         applicationId = "com.signagex.ai"
+        buildConfigField("String", "REMOTE_VIEW_PUBLIC_KEY", "\"${remoteViewPublicKey}\"")
         minSdk = 21
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.11"
+        versionCode = 13
+        versionName = "1.0.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -191,4 +193,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+}
+// A release must not silently ship with remote-view verification disabled.
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.name in setOf("packageProductionRelease", "bundleProductionRelease") }) {
+        require(remoteViewPublicKey.isNotBlank()) { "Set remote.view.public.key or REMOTE_VIEW_PUBLIC_KEY to the backend signing public key (SPKI base64)." }
+    }
 }

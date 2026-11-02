@@ -223,7 +223,13 @@ class PlayerActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onPause() {
+        com.signagex.ai.data.remote.RemoteRecovery.playerForeground = false
+        super.onPause()
+    }
+
     override fun onResume() {
+        com.signagex.ai.data.remote.RemoteRecovery.playerForeground = true
         setFullScreenMode()
         // SGX-012: Pass 'this' so applySettings can call applyScreenPowerMode with an Activity reference
         playerViewModel.startSession(activity = this)
@@ -421,15 +427,27 @@ class PlayerActivity : AppCompatActivity() {
      * underneath. Everything else is passed straight through, which keeps interactive web apps
      * working exactly as before.
      */
+    private var tapStartX = 0f
+    private var tapStartY = 0f
+    private var tapCandidate = false
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!::playerViewModel.isInitialized) return super.dispatchTouchEvent(event)
         touchCircleView.onTouchFeedback(event)
-
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val activated = playerViewModel.onTouch(
-                event.x, event.y, frameLayout.width, frameLayout.height
-            )
-            if (activated) return true
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { tapStartX = event.x; tapStartY = event.y; tapCandidate = true }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapCandidate = false
+            MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.x - tapStartX) > slop || kotlin.math.abs(event.y - tapStartY) > slop) tapCandidate = false
+            MotionEvent.ACTION_UP -> {
+                val tapped = tapCandidate && event.eventTime - event.downTime < 600 && kotlin.math.abs(event.x - tapStartX) <= slop && kotlin.math.abs(event.y - tapStartY) <= slop
+                tapCandidate = false
+                if (tapped && playerViewModel.onTouch(event.x, event.y, frameLayout.width, frameLayout.height)) {
+                    // The child saw DOWN: cancel it before consuming the completed tap.
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel); cancel.recycle()
+                    return true
+                }
+            }
         }
         return super.dispatchTouchEvent(event)
     }

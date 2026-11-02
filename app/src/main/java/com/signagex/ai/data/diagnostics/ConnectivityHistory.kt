@@ -54,6 +54,8 @@ object ConnectivityHistory {
         record("app_start", "Player process started", "INFO")
     }
 
+    fun remoteSession(details: Map<String, String>) = record("remote_view_session", "Remote view session ended", "INFO", extra = details)
+
     fun bootCompleted() = record("device_boot", "Android BOOT_COMPLETED received; reboot cause unknown", "INFO",
         extra = mapOf("reboot_reason" to "unknown", "evidence" to "BOOT_COMPLETED broadcast"))
 

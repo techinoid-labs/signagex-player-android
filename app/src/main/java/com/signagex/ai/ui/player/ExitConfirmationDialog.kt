@@ -6,8 +6,11 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -46,7 +49,7 @@ class ExitConfirmationDialog(
 ) {
     private var dialog: Dialog? = null
     private val countdownHandler = Handler(Looper.getMainLooper())
-    private var secondsLeft = AUTO_DISMISS_SECONDS
+    private var dismissAtMillis = 0L
 
     val isShowing: Boolean get() = dialog?.isShowing == true
 
@@ -60,7 +63,18 @@ class ExitConfirmationDialog(
         val keepPlaying = view.findViewById<TextView>(R.id.btnKeepPlaying)
         val exitPlayer = view.findViewById<TextView>(R.id.btnExitPlayer)
 
-        val created = Dialog(activity).apply {
+        val created = object : Dialog(activity) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                restartCountdown(countdownLabel)
+                return super.dispatchKeyEvent(event)
+            }
+
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                // Observe before children consume the event, without swallowing clicks.
+                restartCountdown(countdownLabel)
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             setContentView(view)
             // Back / outside tap means "I did not mean to close the player" — the same
@@ -81,17 +95,6 @@ class ExitConfirmationDialog(
             onExitConfirmed()
         }
 
-        // Any remote press or touch means somebody is standing there deciding — stop
-        // counting down under them.
-        created.setOnKeyListener { _, _, _ ->
-            cancelCountdown(countdownLabel)
-            false
-        }
-        view.setOnTouchListener { _, _ ->
-            cancelCountdown(countdownLabel)
-            false
-        }
-
         created.setOnDismissListener {
             countdownHandler.removeCallbacksAndMessages(null)
             dialog = null
@@ -103,8 +106,7 @@ class ExitConfirmationDialog(
         // take the screen off air by accident.
         keepPlaying.requestFocus()
 
-        secondsLeft = AUTO_DISMISS_SECONDS
-        tickCountdown(countdownLabel)
+        restartCountdown(countdownLabel)
     }
 
     fun dismiss() {
@@ -211,23 +213,25 @@ class ExitConfirmationDialog(
 
     // ---------------------------------------------------------------- countdown
 
-    private fun tickCountdown(label: TextView) {
-        label.text = activity.getString(R.string.exit_dialog_countdown, secondsLeft)
-        countdownHandler.postDelayed({
-            secondsLeft--
-            if (secondsLeft <= 0) {
-                Log.i(TAG, "exit confirmation unanswered — resuming playback")
-                dismiss()
-            } else {
-                tickCountdown(label)
-            }
-        }, 1_000L)
+    private fun restartCountdown(label: TextView) {
+        if (!isShowing) return
+        countdownHandler.removeCallbacksAndMessages(null)
+        dismissAtMillis = SystemClock.elapsedRealtime() + AUTO_DISMISS_SECONDS * 1_000L
+        label.visibility = View.VISIBLE
+        tickCountdown(label)
     }
 
-    private fun cancelCountdown(label: TextView) {
-        countdownHandler.removeCallbacksAndMessages(null)
-        // INVISIBLE, not GONE: the dialog must not resize under the hand that is using it.
-        label.visibility = View.INVISIBLE
+    private fun tickCountdown(label: TextView) {
+        if (!isShowing) return
+        val remaining = dismissAtMillis - SystemClock.elapsedRealtime()
+        if (remaining <= 0) {
+            Log.i(TAG, "exit confirmation idle — resuming playback")
+            dismiss()
+            return
+        }
+        val secondsLeft = ((remaining + 999L) / 1_000L).toInt()
+        label.text = activity.getString(R.string.exit_dialog_countdown, secondsLeft)
+        countdownHandler.postDelayed({ tickCountdown(label) }, minOf(1_000L, remaining))
     }
 
     /**

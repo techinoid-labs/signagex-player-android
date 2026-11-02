@@ -31,7 +31,7 @@ import javax.inject.Inject
 class WebViewFragment : BaseFragment() {
 
     private var webView: WebView? = null
-    private val handler = Handler(Looper.getMainLooper())
+    private val pageHandler = Handler(Looper.getMainLooper())
 
     // SGX-060: Transit data published by demoTDM, surfaced to web apps in this WebView.
     @Inject
@@ -79,7 +79,7 @@ class WebViewFragment : BaseFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        handler.removeCallbacksAndMessages(null)
+        pageHandler.removeCallbacksAndMessages(null)
         stopTransitListening()
         // Without this an announcement keeps playing over whatever content replaced this card.
         ttsEngine.stopIfOwner(ttsOwner)
@@ -132,18 +132,19 @@ class WebViewFragment : BaseFragment() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (view == null || view !== this@WebViewFragment.webView) return
                     // SGX-060: Deliver what we already hold so the page need not wait for
                     // demoTDM's next write to render its first frame.
                     publishTransitObject(transitDataSource.latestTransitObject)
                     // SGX-049: Check if page rendered content or is blank.
                     // After DownloadManager completes, the file may not be fully flushed.
                     // WebView loads an empty/partial file → blank white page.
-                    handler.postDelayed({
+                    pageHandler.postDelayed({
                         val wv = webView ?: return@postDelayed
                         if (wv.contentHeight == 0 && loadRetryCount < maxLoadRetries) {
                             loadRetryCount++
                             Log.w(TAG, "Page loaded blank (contentHeight=0), retrying ($loadRetryCount/$maxLoadRetries) in ${retryDelayMs}ms")
-                            handler.postDelayed({
+                            pageHandler.postDelayed({
                                 currentUrl?.let { urlToLoad ->
                                     Log.d(TAG, "Retrying load: $urlToLoad")
                                     webView?.loadUrl(urlToLoad)
@@ -188,7 +189,7 @@ class WebViewFragment : BaseFragment() {
                     // SGX-049: Wait for file to have content (DownloadManager may not have flushed yet)
                     if (file.length() == 0L) {
                         Log.w(TAG, "Web-app-instance file exists but is empty (0 bytes), waiting for flush...")
-                        handler.postDelayed({ loadUrl() }, 500)
+                        pageHandler.postDelayed({ loadUrl() }, 500)
                         return
                     }
                     Log.d(TAG, "Loading web-app-instance from cache: $filePath (${file.length()} bytes)")
@@ -250,7 +251,7 @@ class WebViewFragment : BaseFragment() {
      */
     private fun publishTransitObject(json: String?) {
         val payload = json ?: return
-        handler.post {
+        pageHandler.post {
             val wv = webView ?: return@post
             // JSONObject.quote emits a fully escaped JS string literal, so provider content
             // cannot terminate the literal and execute as script.
@@ -263,7 +264,9 @@ class WebViewFragment : BaseFragment() {
 
     private fun releaseWebViewResources() {
         val wv = webView ?: return
+        webView = null // Late page callbacks must not target a detached or replacement view.
         wv.apply {
+            webViewClient = WebViewClient()
             stopLoading()
             loadUrl("about:blank")
             webChromeClient = null
