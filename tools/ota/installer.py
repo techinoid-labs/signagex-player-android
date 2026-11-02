@@ -90,7 +90,12 @@ class Device:
         sdk = int(self.adb('shell', 'getprop', 'ro.build.version.sdk'))
         if sdk < 21:
             return False
-        return sdk < 23 or bool(re.search(r'WRITE_SETTINGS:\s*allow\b', self.adb('shell', 'appops', 'get', PACKAGE, 'WRITE_SETTINGS')))
+        if sdk < 23:
+            return True
+        state = self.adb('shell', 'dumpsys', 'package', PACKAGE)
+        location = re.search(r'android.permission.ACCESS_(?:FINE|COARSE)_LOCATION: granted=true', state)
+        settings = self.adb('shell', 'appops', 'get', PACKAGE, 'WRITE_SETTINGS')
+        return bool(location and re.search(r'WRITE_SETTINGS:\s*allow\b', settings))
 
     def check_artifact(self, path):
         if digest(path.read_bytes()) != DIGEST or read_apk(path) != TARGET:
