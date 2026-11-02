@@ -223,7 +223,13 @@ class PlayerActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onPause() {
+        com.signagex.ai.data.remote.RemoteRecovery.playerForeground = false
+        super.onPause()
+    }
+
     override fun onResume() {
+        com.signagex.ai.data.remote.RemoteRecovery.playerForeground = true
         setFullScreenMode()
         // SGX-012: Pass 'this' so applySettings can call applyScreenPowerMode with an Activity reference
         playerViewModel.startSession(activity = this)

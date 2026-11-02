@@ -34,6 +34,7 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
     private var download = 0L
     private var dropped = 0L
     private var high = false
+    @Volatile private var rootCaptureAvailable = false
     private var active = false
     private var frameId = ""
     private val frames = LinkedHashMap<String, Pair<Long, String>>()
@@ -96,7 +97,7 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             if (nextStream != stream) {
                 if (active) stop("replaced")
                 stream = nextStream; started = SystemClock.elapsedRealtime(); sequence = 0; upload = 0; download = 0; dropped = 0
-                rateAt = started; rateUp = 0; rateDown = 0; frames.clear()
+                rateAt = started; rateUp = 0; rateDown = 0; upRate = 0; downRate = 0; appTx = -1; appRx = -1; appTxRate = -1; appRxRate = -1; frames.clear()
             }
             frameKey = nextKey
             download += envelope.toString().toByteArray(Charsets.UTF_8).size
@@ -128,6 +129,12 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             if (!valid) { ack(p, "stale_frame"); return }
         }
         try {
+            val action = input.optString("action")
+            if (action in listOf("resume_player", "restart_player", "reboot_device")) {
+                if (action != "resume_player" && (!input.optBoolean("confirmed") || !rootCaptureAvailable)) { ack(p, "permission_required"); return }
+                ack(p, RemoteRecovery.execute(context, action, rootCaptureAvailable))
+                return
+            }
             if (input.optString("action") == "send_text") {
                 androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(context).sendBroadcast(android.content.Intent(com.signagex.ai.data.mqtt.MqttMessageManager.SUPPRESS_KEY_TRIGGERS))
             }
@@ -152,6 +159,7 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
     }
     @Synchronized fun frame(base64: String, capturedAt: Long, rootCapture: Boolean = true) {
         if (!active || SystemClock.elapsedRealtime() >= deadline) return
+        rootCaptureAvailable = rootCapture
         val (width, height, geometry) = geometry()
         val now = SystemClock.elapsedRealtime()
         frameId = "$boot:${++sequence}"
@@ -174,6 +182,9 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             .put("text_mode", if (com.signagex.ai.data.service.GestureDispatchService.getInstance() != null) "replace" else "type")
             .put("can_text", rootCapture || com.signagex.ai.data.service.GestureDispatchService.getInstance() != null)
             .put("can_navigate", rootCapture || com.signagex.ai.data.service.GestureDispatchService.getInstance() != null)
+            .put("can_resume", true).put("can_restart", rootCapture).put("can_reboot", rootCapture)
+            .put("player_foreground", RemoteRecovery.playerForeground).put("process_id", boot)
+            .put("device_boot_id", RemoteRecovery.deviceBootId ?: JSONObject.NULL)
             .put("geometry", geometry).put("quality", if (high) "high" else "low")
             .put("upload_bytes", upload).put("download_bytes", download).put("upload_bps", upRate).put("download_bps", downRate)
             .put("app_upload_bps", appTxRate).put("app_download_bps", appRxRate)
@@ -194,7 +205,7 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
                 "complete" to (reason == "last_viewer_left").toString(), "reason" to reason))
             frameKey?.let { key -> code()?.let { mqtt.publish("$it/remote/v2/events", crypto.seal(summary, key, stream).toString(), retained = false) } }
         }
-        active = false; deadline = 0
+        active = false; deadline = 0; rootCaptureAvailable = false
         scope.launch(Dispatchers.Main) { capture(false, high) }
     }
     fun announce() {
