@@ -106,17 +106,15 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     // Calculate total connection time
                     totalConnectedTime += System.currentTimeMillis() - timeConnectedStart
                     isConnected = false
+                    frameInFlight.set(false)
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.disconnected(cause)
                     onConnectionLost(cause)
                 }
 
                 override fun messageArrived(topic: String?, message: MqttMessage?) {
                     val msgStr = message.toString()
-                    Log.d(
-                        TAG,
-                        "Message arrived from topic: $topic, retained=${message?.isRetained}, " +
-                            "qos=${message?.qos}, duplicate=${message?.isDuplicate}, message: $msgStr"
-                    )
+                    Log.d(TAG, "MQTT received topic=$topic bytes=${message?.payload?.size} retained=${message?.isRetained}")
+                    if (topic?.endsWith("/remote/v2/command") == true && message?.isRetained == true) return
 
                     // SGX-031: Filter self-published messages to avoid echo loop.
                     // The app publishes to its own subscribed topic — the broker echoes it back.
@@ -270,23 +268,25 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         }
     }
 
-    fun publishScreenshot(topic: String, base64: String) {
-        try {
-            val jsonObject = JSONObject().apply {
-                put("action", "image")
-                put("img_url", base64)
-                put("sender", "android")
-            }
+    fun publishRemoteEvent(topic: String, payload: String): Boolean {
+        if (!isConnected || client == null) return false
+        return try {
+            client!!.publish(topic, MqttMessage(payload.toByteArray(Charsets.UTF_8)).apply { qos = 1; isRetained = false })
+            true
+        } catch (_: Exception) { false }
+    }
 
-            val validTopic = topic.plus("/remote")
-            Log.d(TAG, "validTopic $validTopic")
-            client?.publish(
-                validTopic,
-                MqttMessage(jsonObject.toString().toByteArray(Charsets.UTF_8))
-            )
-        } catch (e: MqttException) {
-            Log.e(TAG, "MQTT exception", e)
-        }
+    private val frameInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun publishRemoteFrame(topic: String, bytes: ByteArray): Boolean {
+        if (!isConnected || client == null || !frameInFlight.compareAndSet(false, true)) return false
+        return try {
+            client!!.publish(topic, MqttMessage(bytes).apply { qos = 0; isRetained = false }, null,
+                object : IMqttActionListener {
+                    override fun onSuccess(token: IMqttToken?) { frameInFlight.set(false) }
+                    override fun onFailure(token: IMqttToken?, error: Throwable?) { frameInFlight.set(false) }
+                })
+            true
+        } catch (_: Exception) { frameInFlight.set(false); false }
     }
 
 
@@ -299,7 +299,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         try {
             if (isConnected && client != null) {
                 // Subscribe with the topic and QoS level
-                client?.subscribe("$topic/#", qos, null, object : IMqttActionListener {
+                client?.subscribe(arrayOf(topic, "$topic/remote/v2/command"), intArrayOf(qos, qos), null, object : IMqttActionListener {
                     override fun onSuccess(asyncActionToken: IMqttToken) {
                         Log.d(TAG, "Successfully subscribed to topic: $topic")
                         subscribedTopics.add(topic)  // SGX-009: track subscription
@@ -330,7 +330,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     fun unsubscribe(topic: String, onSuccess: () -> Unit, onFailed: () -> Unit) {
         try {
             if (isConnected && client != null) {
-                client?.unsubscribe(topic, null, object : IMqttActionListener {
+                client?.unsubscribe(arrayOf(topic, "$topic/remote/v2/command", "$topic/#"), null, object : IMqttActionListener {
                     override fun onSuccess(asyncActionToken: IMqttToken) {
                         Log.d(TAG, "Unsubscribed from topic: $topic")
                         subscribedTopics.remove(topic)  // SGX-009: remove from tracking

@@ -24,7 +24,7 @@ enum class InputAction(val command: String?) {
 
         fun getText(jsonObject: JSONObject): String {
             val text = jsonObject.getString("message")
-            return "input text \"$text\""
+            return com.signagex.ai.data.remote.RemoteInput.rootText(text)
         }
 
         /**

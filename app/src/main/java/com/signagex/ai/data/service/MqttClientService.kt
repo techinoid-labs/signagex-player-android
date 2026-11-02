@@ -106,7 +106,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private var projectionTokenUsed = false
     private var remoteViewJob: Job? = null
 
-    private val messagePublisher = MutableSharedFlow<Bitmap>(
+    private val messagePublisher = MutableSharedFlow<Pair<Bitmap, Long>>(
         replay = 0, // Similar to PublishSubject with no replay
         extraBufferCapacity = 1, // Buffer size to allow the latest value to be emitted immediately
         onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -339,6 +339,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        remoteControl.close()
+        stopRemoteView()
         super.onDestroy()
         running.set(false)
         if (::screenCaptureManager.isInitialized) screenCaptureManager.stop()
@@ -402,13 +404,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             Log.i(TAG, "mqtt connection build successfully.")
             logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
             subscribeToPlayerCodeTopic(topic)
+            asyncScope.launch { remoteControl.announce() }
             asyncScope.launch(IO) { com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper) }
         }, onConnectionLost = { cause ->
             Log.i(TAG, "Connection lost: $cause")
             logManager.addLog("player_logs", "MQTT connection lost: $cause", com.signagex.ai.utils.LogLevel.ERROR, "")
         }, onMessageReceived = { topic_, message ->
-            Log.i(TAG, "onMessageReceived: topic = $topic, message = $message")
-            parseMessage(message)
+            if (topic_ == "$topic/remote/v2/command") {
+                try { remoteControl.receive(JSONObject(message), false) } catch (_: Exception) {}
+            } else parseMessage(message)
         }, topic)
     }
 
@@ -416,6 +420,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         try {
             val jsonObject = JSONObject(message)
             val action = jsonObject.optString("action")
+            // All remote input/capture now requires a signed, expiring v2 session.
+            if (action.lowercase() in setOf("start_remote_view", "stop_remote_view", "high_res", "low_res", "click", "scroll", "long_press", "send_text", "press_back", "press_home", "screen_rotate", "remote_v2", "image", "remote_ack", "remote_summary")) return
             // Our own acknowledgement, handed back because we subscribe to this topic.
             if (action == ContentSyncAck.ACTION) return
             if (action == ContentSyncAck.PUBLISH_CAMPAIGN) ContentSyncAck.expect(jsonObject)
@@ -441,6 +447,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             is MqttMessageManager.MqttInstantAction.StartRemoteView -> startRemoveView()
             is MqttMessageManager.MqttInstantAction.StopRemoteView -> stopRemoteView()
             is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer()
+        }
+    }
+
+    private val remoteControl by lazy {
+        com.signagex.ai.data.remote.RemoteControl(this, mqttClientHelper,
+            { mPref.getString(PREF_DEVICE_CODE) }) { enabled, high ->
+            screenCaptureManager.mode = if (high) com.signagex.ai.data.screencapture.RemoteViewMode.HIGH else com.signagex.ai.data.screencapture.RemoteViewMode.LOW
+            if (enabled) startRemoveView() else stopRemoteView()
         }
     }
 
@@ -509,14 +523,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     /** Try real root capture once, then use the existing Android consent flow on failure. */
     private fun startRemoveView() {
         remoteViewRequested = true
-        if (mediaProjectionApi != null && remoteViewJob?.isActive == true) return
+        if (screenCaptureManager.isRunning || (mediaProjectionApi != null && remoteViewJob?.isActive == true)) return
         if (rootCaptureFailed) {
             requestProjectionFallback()
             return
         }
         screenCaptureManager.setOnScreenshotCapturedListener(object : ScreenCaptureManager.IScreenshotListener {
-            override fun onCaptured(base64: String) {
-                mPref.getString(PREF_DEVICE_CODE)?.let { mqttClientHelper.publishScreenshot(it, base64) }
+            override fun onCaptured(base64: String, capturedAt: Long) {
+                remoteControl.frame(base64, capturedAt)
             }
         })
         screenCaptureManager.start(1000) { reason ->
@@ -575,6 +589,14 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             // Android 14+ requires the projection type only after user consent.
             startForegroundService(capturingScreen = true)
             mediaProjectionApi = MediaProjectionApi(this, data, result_code)
+            mediaProjectionApi?.setOnStoppedListener {
+                asyncScope.launch(Dispatchers.Main) {
+                    remoteViewJob?.cancel(); remoteViewJob = null
+                    mediaProjectionApi = null; projectionTokenUsed = true
+                    mediaProjectionApiPermissions = false
+                    remoteControl.stop("capture_permission_revoked")
+                }
+            }
             mediaProjectionApi?.setNewScreenListener(this)
             mediaProjectionApi?.start()
 
@@ -590,42 +612,21 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
 
         remoteViewJob = asyncScope.launch {
-            getBitmapFlow().collect { bitmap ->
+            getBitmapFlow().collect { (bitmap, capturedAt) ->
                 Log.i(TAG, "bitmap received --- $bitmap")
-                val topic = mPref.getString(PREF_DEVICE_CODE)
-                val base64 = screenCaptureManager.convertBitmapToBase64(bitmap)
-                base64?.let { image ->
-                    topic?.let { mqttClientHelper.publishScreenshot(topic, image) }
-                }
+                try {
+                    screenCaptureManager.convertBitmapToBase64(bitmap)?.let { image ->
+                        remoteControl.frame(image, capturedAt, rootCapture = false)
+                    }
+                } finally { bitmap.recycle() }
             }
         }
     }
 
-    private fun getBitmapFlow(): Flow<Bitmap> {
-        var lastBitmap: Bitmap? = null
-        var lastMode: com.signagex.ai.data.screencapture.RemoteViewMode? = null
-
-        return messagePublisher
-            .sample(2 * 1000)
-            .filter { bitmap ->
-                val frameMode = screenCaptureManager.mode
-                if (lastMode != frameMode || lastBitmap == null || !bitmap.sameAs(lastBitmap)) {
-                    lastMode = frameMode
-                    // SGX-FTV: free the previous reference copy — a 1080p ARGB_8888 copy is
-                    // ~8 MB, and leaking one per frame is what pushed the 1 GB Fire TV Stick
-                    // into GC thrash / OOM.
-                    val previous = lastBitmap
-                    lastBitmap =
-                        bitmap.copy(bitmap.config!!, false) // Update lastBitmap with a copy
-                    previous?.recycle()
-                    true
-                } else {
-                    false
-                }
-            }
-            .onEach { bitmap ->
-//                bitmap.recycle() // Recycle the bitmap after it's used
-            }.flowOn(IO) // Perform flow operations on the IO dispatcher
+    private fun getBitmapFlow(): Flow<Pair<Bitmap, Long>> {
+        // A fresh capture every two seconds also proves unchanged content is alive.
+        // Avoid retaining a full-resolution comparison bitmap for the entire session.
+        return messagePublisher.sample(2000).flowOn(IO)
     }
 
 
@@ -641,6 +642,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
 
     private fun deletePlayer() {
+        remoteControl.stop("unpaired")
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
         // SGX-050: the content timestamps describe a playlist this player no longer has;
@@ -936,7 +938,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     }
 
     override fun onScreenCaptured(bitmap: Bitmap?) {
-        bitmap?.let { messagePublisher.tryEmit(bitmap) }
+        bitmap?.let { messagePublisher.tryEmit(Pair(bitmap, System.currentTimeMillis())) }
 
     }
 
