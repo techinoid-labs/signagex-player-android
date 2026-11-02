@@ -16,6 +16,7 @@ class BootReceiver : BroadcastReceiver() {
 
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             Log.e(TAG, "----BOOT_COMPLETED---")
+            com.signagex.ai.data.diagnostics.ConnectivityHistory.bootCompleted()
 
             // SGX-047: Enable ADB over TCP on port 5555 if device is rooted.
             // After reboot, ADB TCP port is disabled by default — this re-enables it.
