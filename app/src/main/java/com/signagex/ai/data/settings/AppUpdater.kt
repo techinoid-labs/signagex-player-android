@@ -58,9 +58,14 @@ object AppUpdater {
     private val busy = AtomicBoolean(false)
     private fun prefs(context: Context) = context.getSharedPreferences("direct_ota", Context.MODE_PRIVATE)
 
+    // Read the package that Android actually installed. Kotlin can inline an older
+    // BuildConfig.VERSION_NAME across incremental release builds.
+    private fun installedVersion(context: Context): String =
+        checkNotNull(context.packageManager.getPackageInfo(context.packageName, 0).versionName)
+
     fun report(context: Context, code: String, rooted: Boolean, identity: RemoteCrypto): JSONObject {
         val state = prefs(context)
-        val version = BuildConfig.VERSION_NAME
+        val version = installedVersion(context)
         val phase = if (state.getString("target", "") == version) "updated" else state.getString("phase", "")
         val data = JSONObject().put("protocol", "android_ota_v1").put("version", version).put("player", code)
             .put("supported", rooted && BuildConfig.REMOTE_VIEW_PUBLIC_KEY.isNotBlank())
@@ -86,7 +91,7 @@ object AppUpdater {
             require(issued in (System.currentTimeMillis() - 60000)..(System.currentTimeMillis() + 5000))
             require(issued > state.getLong("issued", 0))
             val version = release.getString("version")
-            require(compareVersions(version, BuildConfig.VERSION_NAME) > 0 && hasRoot())
+            require(compareVersions(version, installedVersion(context)) > 0 && hasRoot())
             check(state.edit().putLong("issued", issued).putString("job", release.getString("job"))
                 .putString("target", version).putString("phase", "downloading").commit())
             accepted = true
@@ -110,7 +115,7 @@ object AppUpdater {
         if (PlayerConfig.current.apply_app_updates != true || !busy.compareAndSet(false, true)) return@withContext
         try {
             val release = fetchLatest() ?: return@withContext
-            if (compareVersions(release.getString("version"), BuildConfig.VERSION_NAME) > 0 && hasRoot()) applyRelease(context, release)
+            if (compareVersions(release.getString("version"), installedVersion(context)) > 0 && hasRoot()) applyRelease(context, release)
         } catch (e: Exception) {
             Log.w(TAG, "Automatic update failed: ${e.javaClass.simpleName}")
         } finally {
