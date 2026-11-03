@@ -179,6 +179,10 @@ class PlayerActivity : AppCompatActivity() {
             IntentFilter(MqttClientService.ACTION_REQUEST_PROJECTION),
         )
 
+        // Grant screen capture once through root so remote view never shows the
+        // "Start recording or casting?" prompt; done before the consent check below runs.
+        Thread({ Utils.ensureProjectMediaGranted(applicationContext) }, "project-media-grant").start()
+
         Handler(Looper.getMainLooper()).postDelayed(kotlinx.coroutines.Runnable {
             // Only ask for consent when the dialog can be confirmed WITHOUT a human:
             // either the PROJECT_MEDIA app-op is pre-granted (no dialog at all) or the

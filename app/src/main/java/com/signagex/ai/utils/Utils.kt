@@ -69,6 +69,21 @@ object Utils {
      * The op is stored in /data/system/appops.xml and survives reboots and app updates.
      */
     @Suppress("DEPRECATION")
+    /**
+     * Screen capture (remote view, proof screenshots) without the "Start recording or casting?"
+     * prompt. Android asks on every new capture session unless the PROJECT_MEDIA app-op is
+     * allowed; on rooted signage boxes we allow it once ourselves, and from then on the platform
+     * approves every session silently. Without root nothing changes (the prompt stays).
+     * Blocking (runs su) — call off the main thread.
+     */
+    fun ensureProjectMediaGranted(context: Context): Boolean {
+        if (isProjectMediaPreGranted(context)) return true
+        val granted = com.signagex.ai.data.ShellExecutor.run("appops set ${context.packageName} PROJECT_MEDIA allow") &&
+            isProjectMediaPreGranted(context)
+        android.util.Log.i("Utils", "PROJECT_MEDIA app-op via root: ${if (granted) "allowed" else "unavailable"}")
+        return granted
+    }
+
     fun isProjectMediaPreGranted(context: Context): Boolean {
         return try {
             val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
