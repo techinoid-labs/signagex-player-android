@@ -132,6 +132,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         /** First auto-update check, once the session has settled. */
         private const val APP_UPDATE_FIRST_CHECK_MS = 2 * 60_000L
         private const val APP_UPDATE_INTERVAL_MS = 6 * 60 * 60_000L
+        private const val AUTO_UPDATE_ON_CHECK_DELAY_MS = 30_000L
 
         // SGX-010: Replace deprecated ActivityManager.getRunningServices() with a simple AtomicBoolean flag
         private val running = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -573,7 +574,20 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
      * `settings_applied` for each new configuration revision, so Player Configuration can show
      * "Settings applied" (see ConfigurationReport). Fire-and-forget, never retained.
      */
+    /** Last seen value of "Automatically apply available app updates". */
+    private var autoUpdateOn: Boolean? = null
+
     private fun reportConfiguration(setting: com.signagex.ai.domain.Setting) {
+        // Switching auto-update ON checks for a newer release now (30 s later), instead of
+        // waiting up to six hours for the periodic check — so the switch visibly does something.
+        val updatesOn = setting.apply_app_updates == true
+        if (updatesOn && autoUpdateOn == false) {
+            asyncScope.launch {
+                delay(AUTO_UPDATE_ON_CHECK_DELAY_MS)
+                com.signagex.ai.data.settings.AppUpdater.checkAndInstall(applicationContext)
+            }
+        }
+        autoUpdateOn = updatesOn
         val revision = setting.configuration_revision ?: return
         if (revision <= lastReportedRevision) return
         asyncScope.launch(IO) {
