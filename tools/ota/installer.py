@@ -46,6 +46,11 @@ class Device:
     def __init__(self, serial, code):
         self.serial = serial
         self.code = code
+        self.target, self.digest, self.url = TARGET, DIGEST, URL
+        if code == '3e02f2':
+            self.target = 14
+            self.digest = 'c1ab263d24b68f527f3ea819cddb76a2627bb932685105fec80419d41404be0e'
+            self.url = 'https://norwin.sfo3.digitaloceanspaces.com/player-releases/production/android-pilot/signagex-ai-production-1.0.14.apk'
         self.verified = None
 
     def adb(self, *args, timeout=45):
@@ -104,14 +109,14 @@ class Device:
         return bool(location and re.search(r'WRITE_SETTINGS:\s*allow\b', settings))
 
     def check_artifact(self, path):
-        if digest(path.read_bytes()) != DIGEST or read_apk(path) != TARGET:
+        if digest(path.read_bytes()) != self.digest or read_apk(path) != self.target:
             raise Refused('Release verification failed')
 
     def install(self, path, folder):
         self.check_artifact(path)
         self.verified = None
         version, playlist = self.inspect(folder)
-        if not 0 < version < TARGET:
+        if not 0 < version < self.target:
             raise Refused('A newer version is required')
         if not self.ready():
             raise Refused('Required player permissions need review')
@@ -123,7 +128,7 @@ class Device:
         for _ in range(12):
             new_version, current = self.inspect(folder)
             active = self.adb('shell', 'dumpsys', 'activity', 'activities')
-            if new_version == TARGET and current == playlist and re.search(r'(?:mResumedActivity|topResumedActivity|ResumedActivity)\s*[:=].*com\.signagex\.ai/', active):
+            if new_version == self.target and current == playlist and re.search(r'(?:mResumedActivity|topResumedActivity|ResumedActivity)\s*[:=].*com\.signagex\.ai/', active):
                 return
             time.sleep(2)
         raise Refused('Installed; playback or saved playlist needs review')
@@ -150,7 +155,7 @@ def serve(args):
             version, eligible = 0, False
             try:
                 version, _ = device.inspect(folder)
-                eligible = 0 < version < TARGET and device.ready()
+                eligible = 0 < version < device.target and device.ready()
             except (Refused, OSError, ValueError, subprocess.SubprocessError, ET.ParseError):
                 pass
             result = json.loads(journal.read_text()) if journal.exists() else None
@@ -164,11 +169,11 @@ def serve(args):
             if job:
                 state = dict(id=job['id'],phase='needs_review',detail='Installer interrupted; verify the player')
                 persist(journal,state)
-                if eligible and job['code']==TARGET and job['digest']==DIGEST:
+                if eligible and job['code']==device.target and job['digest']==device.digest:
                     try:
                         with tempfile.TemporaryDirectory(dir=folder) as tmp:
                             apk = Path(tmp) / 'release.apk'
-                            run('curl','-fsSL','--proto','=https','--proto-redir','=https','--max-time','120',URL,'-o',str(apk),timeout=125)
+                            run('curl','-fsSL','--proto','=https','--proto-redir','=https','--max-time','120',device.url,'-o',str(apk),timeout=125)
                             device.install(apk,folder)
                         state.update(phase='updated',detail='Installed version, pairing, playlist and foreground player verified')
                     except (Refused, OSError, ValueError, subprocess.SubprocessError, ET.ParseError) as exc:

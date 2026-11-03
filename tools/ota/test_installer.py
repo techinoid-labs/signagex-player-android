@@ -10,6 +10,12 @@ class SafeUpdateTests(unittest.TestCase):
     def setUp(self):
         self.device = Device('isolated-test', 'test01')
 
+    def test_only_enrolled_pilot_uses_version_14(self):
+        pilot = Device('isolated-test', '3e02f2')
+        self.assertEqual(pilot.target, 14)
+        self.assertEqual(self.device.target, 13)
+        self.assertNotEqual(pilot.digest, self.device.digest)
+
     def test_corrupt_download_never_contacts_device(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(self.device, 'adb') as adb:
             apk = Path(folder) / 'damaged.apk'
