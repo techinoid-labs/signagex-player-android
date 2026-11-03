@@ -165,18 +165,18 @@ class InteractivityMatcherTest {
     fun `key press matches the configured binding`() {
         assertEquals(
             "Player trigger | Play campaign with key press a",
-            InteractivityMatcher.matchKeyPress(engine, items, "a")?.name,
+            InteractivityMatcher.matchKeyPress(engine, items, "a").firstOrNull()?.name,
         )
     }
 
     @Test
     fun `key press matching is case and whitespace insensitive`() {
-        assertNotNull(InteractivityMatcher.matchKeyPress(engine, items, " A "))
+        assertNotNull(InteractivityMatcher.matchKeyPress(engine, items, " A ").firstOrNull())
     }
 
     @Test
     fun `an unbound key matches nothing`() {
-        assertNull(InteractivityMatcher.matchKeyPress(engine, items, "z"))
+        assertNull(InteractivityMatcher.matchKeyPress(engine, items, "z").firstOrNull())
     }
 
     /**
@@ -187,7 +187,7 @@ class InteractivityMatcherTest {
     fun `a key bound twice resolves to the first item whose gate passes`() {
         val boundToA = items.filter { it.keyPress.orEmpty().contains("a") }
         assertEquals(2, boundToA.size)
-        assertEquals(boundToA.first().id, InteractivityMatcher.matchKeyPress(engine, items, "a")?.id)
+        assertEquals(boundToA.first().id, InteractivityMatcher.matchKeyPress(engine, items, "a").firstOrNull()?.id)
     }
 
     // ---------------------------------------------------------- touch matching
@@ -196,7 +196,7 @@ class InteractivityMatcherTest {
     fun `an any_region control accepts a touch anywhere`() {
         assertEquals(
             "play webapp every hour",
-            InteractivityMatcher.matchTouch(engine, items, 5f, 5f, screenWidth, screenHeight)?.name,
+            InteractivityMatcher.matchTouch(engine, items, 5f, 5f, screenWidth, screenHeight).firstOrNull()?.name,
         )
     }
 
@@ -218,24 +218,24 @@ class InteractivityMatcherTest {
         assertNotNull(
             InteractivityMatcher.matchTouch(
                 engine, onlyCustom, insideX, insideY, screenWidth, screenHeight
-            )
+            ).firstOrNull()
         )
 
         // Top-left corner is outside the region at every panel size.
         assertNull(
-            InteractivityMatcher.matchTouch(engine, onlyCustom, 2f, 2f, screenWidth, screenHeight)
+            InteractivityMatcher.matchTouch(engine, onlyCustom, 2f, 2f, screenWidth, screenHeight).firstOrNull()
         )
         // Just left of the region's left edge (0.2797 * 1280 = 358).
         assertNull(
             InteractivityMatcher.matchTouch(
                 engine, onlyCustom, 350f, insideY, screenWidth, screenHeight
-            )
+            ).firstOrNull()
         )
         // Just above its top edge (0.25 * 720 = 180).
         assertNull(
             InteractivityMatcher.matchTouch(
                 engine, onlyCustom, insideX, 170f, screenWidth, screenHeight
-            )
+            ).firstOrNull()
         )
     }
 
@@ -244,13 +244,13 @@ class InteractivityMatcherTest {
         val keyOnly = items.filter { !it.touchRegion }
         assertTrue(keyOnly.isNotEmpty())
         assertNull(
-            InteractivityMatcher.matchTouch(engine, keyOnly, 100f, 100f, screenWidth, screenHeight)
+            InteractivityMatcher.matchTouch(engine, keyOnly, 100f, 100f, screenWidth, screenHeight).firstOrNull()
         )
     }
 
     @Test
     fun `a zero-sized screen matches nothing rather than dividing by zero`() {
-        assertNull(InteractivityMatcher.matchTouch(engine, items, 10f, 10f, 0, 0))
+        assertNull(InteractivityMatcher.matchTouch(engine, items, 10f, 10f, 0, 0).firstOrNull())
     }
 
     // -------------------------------------------------------- scheduled sources
@@ -316,5 +316,46 @@ class InteractivityMatcherTest {
 
         assertNotNull(campaign)
         assertEquals("composition", campaign!!.zones.single().mediaItems.single().mediaType)
+    }
+}
+
+class InteractivityPhase1Test {
+    private fun item(id: String, propagate: Boolean = false, keys: List<String>? = null, api: List<String>? = null, pause: Boolean = false) =
+        com.signagex.ai.domain.model.interactivity.Interactivity(
+            id = id, name = id, propagate = propagate, keyPress = keys, localApi = api, pause = pause,
+            schedule = com.signagex.ai.domain.model.interactivity.InteractivitySchedule(alwaysPlay = true),
+        )
+
+    @org.junit.Test
+    fun `first match takes the event unless it propagates`() {
+        val a = item("a", propagate = false); val b = item("b"); val c = item("c", propagate = true); val d = item("d")
+        org.junit.Assert.assertEquals(listOf("a"), InteractivityMatcher.propagated(listOf(a, b)).map { it.id })
+        org.junit.Assert.assertEquals(listOf("c", "d"), InteractivityMatcher.propagated(listOf(c, d, a)).map { it.id })
+        org.junit.Assert.assertTrue(InteractivityMatcher.propagated(emptyList()).isEmpty())
+    }
+
+    @org.junit.Test
+    fun `local api matches contains and regex, case-insensitively`() {
+        org.junit.Assert.assertTrue(InteractivityMatcher.localApiMatches("brazil-goal", "BRAZIL-GOAL-2"))
+        org.junit.Assert.assertTrue(InteractivityMatcher.localApiMatches("""^door-\d+$""", "door-12"))
+        org.junit.Assert.assertFalse(InteractivityMatcher.localApiMatches("goal", "kickoff"))
+        org.junit.Assert.assertFalse(InteractivityMatcher.localApiMatches(" ", "anything"))
+        org.junit.Assert.assertFalse(InteractivityMatcher.localApiMatches("[", "x"))
+    }
+
+    @org.junit.Test
+    fun `paused items are dropped when the payload is parsed`() {
+        val json = """{"interactivity":[{"id":"on","key_press":["a"]},{"id":"off","pause":true,"key_press":["a"]}]}"""
+        org.junit.Assert.assertEquals(listOf("on"), InteractivityMatcher.parse(json).map { it.id })
+    }
+
+    @org.junit.Test
+    fun `local api routes`() {
+        org.junit.Assert.assertEquals(202, LocalApiServer.route(null, "POST", "/trigger/brazil%20goal").first)
+        org.junit.Assert.assertEquals("brazil goal", LocalApiServer.route(null, "GET", "/trigger/brazil%20goal").second.getString("value"))
+        org.junit.Assert.assertEquals(400, LocalApiServer.route(null, "POST", "/trigger/").first)
+        org.junit.Assert.assertEquals(202, LocalApiServer.route(null, "POST", "/campaign/current/stop").first)
+        org.junit.Assert.assertEquals(404, LocalApiServer.route(null, "GET", "/nope").first)
+        org.junit.Assert.assertEquals(405, LocalApiServer.route(null, "DELETE", "/trigger/x").first)
     }
 }

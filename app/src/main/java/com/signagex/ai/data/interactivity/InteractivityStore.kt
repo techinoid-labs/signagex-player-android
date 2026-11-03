@@ -53,8 +53,14 @@ class InteractivityStore @Inject constructor(
     fun isAllowedNow(interactivity: Interactivity, playerTags: List<String>? = null): Boolean =
         InteractivityMatcher.isAllowedNow(restrictionEngine, interactivity, playerTags)
 
-    fun matchKeyPress(key: String, playerTags: List<String>? = null): Interactivity? =
+    fun matchKeyPress(key: String, playerTags: List<String>? = null): List<Interactivity> =
         InteractivityMatcher.matchKeyPress(restrictionEngine, all(), key, playerTags)
+
+    fun matchLocalApi(value: String, playerTags: List<String>? = null): List<Interactivity> =
+        InteractivityMatcher.matchLocalApi(restrictionEngine, all(), value, playerTags)
+
+    /** Whether any configured item listens to the Local API, so the server is worth running. */
+    fun usesLocalApi(): Boolean = all().any { !it.localApi.isNullOrEmpty() }
 
     fun matchTouch(
         touchX: Float,
@@ -62,7 +68,7 @@ class InteractivityStore @Inject constructor(
         screenWidth: Int,
         screenHeight: Int,
         playerTags: List<String>? = null,
-    ): Interactivity? = InteractivityMatcher.matchTouch(
+    ): List<Interactivity> = InteractivityMatcher.matchTouch(
         restrictionEngine, all(), touchX, touchY, screenWidth, screenHeight, playerTags
     )
 

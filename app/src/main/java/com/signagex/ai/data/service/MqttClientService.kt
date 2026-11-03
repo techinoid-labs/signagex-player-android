@@ -228,6 +228,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         mqttMessageManager = MqttMessageManager(this)
         playerInformation = PlayerInformation(this)
         com.signagex.ai.data.settings.PlayerConfig.onUpdate = ::reportConfiguration
+        // Trigger and Interactivity → Local API (127.0.0.1:5544); see LocalApiServer.
+        com.signagex.ai.data.interactivity.LocalApiServer.start(this)
         resourceUsageCollector = ResourceUsageCollector(this)
         playerStateStore = PlayerStateStore(this)
 

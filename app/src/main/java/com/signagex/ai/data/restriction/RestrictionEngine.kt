@@ -11,11 +11,20 @@ import java.util.TimeZone
 
 class RestrictionEngine {
     private val TAG = "RestrictionEngine"
-    private val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    /**
+     * Formatters are built per use, in the zone in force NOW. Shared instances were fixed to the
+     * zone at start-up (so a timezone change shifted every window until a restart), and
+     * SimpleDateFormat is not thread-safe while this engine is read from the scheduler's
+     * background loop and the main thread at once.
+     */
+    private val dateFormatter: SimpleDateFormat
+        get() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getDefault() }
 
     companion object {
         /** Time operators that describe a repeat interval rather than a window. */
         val RECURRENCE_OPERATORS = setOf("every-hour", "every-minute", "every-day", "every-week")
+
+        private val TIME_PATTERNS = listOf("HH:mm", "H:mm", "h:mm a", "h:mma", "hh:mm a", "hh:mma")
     }
 
     /**
@@ -25,19 +34,8 @@ class RestrictionEngine {
     @Volatile
     private var playerContext: PlayerContext = PlayerContext.EMPTY
     
-    private val timeFormatters = listOf(
-        SimpleDateFormat("HH:mm", Locale.US),
-        SimpleDateFormat("H:mm", Locale.US),
-        SimpleDateFormat("h:mm a", Locale.US),
-        SimpleDateFormat("h:mma", Locale.US),
-        SimpleDateFormat("hh:mm a", Locale.US),
-        SimpleDateFormat("hh:mma", Locale.US)
-    )
-
-    init {
-        dateFormatter.timeZone = TimeZone.getDefault()
-        timeFormatters.forEach { it.timeZone = TimeZone.getDefault() }
-    }
+    private val timeFormatters: List<SimpleDateFormat>
+        get() = TIME_PATTERNS.map { SimpleDateFormat(it, Locale.US).apply { timeZone = TimeZone.getDefault() } }
 
     /**
      * SGX-056: tells the engine which screen it is running on, so identity restrictions

@@ -68,9 +68,11 @@ class InteractivityScheduler(
             }
         }
 
-        // Align to the boundary rather than to whenever the player happened to boot, so
-        // "every hour" means on the hour.
-        val delay = period - (System.currentTimeMillis() % period)
+        // Align to the LOCAL boundary rather than to whenever the player happened to boot, so
+        // "every hour" means on the hour. Aligning to the epoch fired at :30 in +5:30 zones.
+        val now = System.currentTimeMillis()
+        val local = now + java.util.TimeZone.getDefault().getOffset(now)
+        val delay = period - (local % period)
 
         lateinit var tick: Runnable
         tick = Runnable {
@@ -84,8 +86,8 @@ class InteractivityScheduler(
     }
 
     /**
-     * Starts the idle window. Called when an interactivity item finishes playing; [onExpired] runs
-     * if nothing re-arms it before `interactivity_timeout` seconds elapse.
+     * Starts (or restarts) the idle window: [onExpired] runs when no touch or key press re-arms
+     * it within `interactivity_timeout` seconds. Re-armed on every interaction.
      */
     fun armIdleTimeout(onExpired: () -> Unit) {
         cancelIdleTimeout()
@@ -115,6 +117,9 @@ class InteractivityScheduler(
         cancelScheduled()
         cancelIdleTimeout()
     }
+
+    /** Whether clock-driven activations are armed (they must survive campaign changes). */
+    val hasScheduled: Boolean get() = scheduled.isNotEmpty()
 
     private fun post(delay: Long, action: () -> Unit) {
         val runnable = Runnable { action() }
