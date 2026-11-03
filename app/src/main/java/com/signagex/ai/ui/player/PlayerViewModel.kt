@@ -731,7 +731,11 @@ class PlayerViewModel @Inject constructor(
         }
         val busy = onDemandCampaignId != null || playingInteractivityId != null
         when (mode.trim().lowercase()) {
-            MODE_QUEUE -> { pendingOnDemand.add(campaignId to repeat); return }
+            MODE_QUEUE -> {
+                pendingOnDemand.add(campaignId to repeat)
+                if (!busy) armLoopBoundary()
+                return
+            }
             MODE_PLAY_QUEUE -> if (busy) { pendingOnDemand.add(campaignId to repeat); return }
             else -> pendingOnDemand.clear()
         }
@@ -757,6 +761,20 @@ class PlayerViewModel @Inject constructor(
         onDemandJob = viewModelScope.launch {
             delay(total)
             finishOnDemand()
+        }
+    }
+
+    /**
+     * A single loop campaign plays forever with no timer (setDuration's MAX_VALUE), so a queued
+     * on-demand play never reached a boundary. Give it one: the end of one run of that campaign.
+     */
+    private fun armLoopBoundary() {
+        if (durationJob?.isActive == true) return // the loop already rotates; the queue drains there
+        val onScreen = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == currentPlayingCampaignId }
+        val seconds = onScreen?.campaign_settings?.duration?.toIntOrNull()?.takeIf { it > 0 } ?: 30
+        durationJob = viewModelScope.launch {
+            delay(seconds * 1000L)
+            displayNextCampaign()
         }
     }
 
