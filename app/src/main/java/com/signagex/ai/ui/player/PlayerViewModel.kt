@@ -1047,7 +1047,8 @@ class PlayerViewModel @Inject constructor(
         // Normal playback must not rotate to the next campaign underneath us.
         cancelDuration()
         interactivityEndJob?.cancel()
-        interactivityScheduler.cancelIdleTimeout()
+        // The idle window keeps running: it counts from the last touch / key press, which is
+        // usually what started this content. Cancelling it here meant the timeout never fired.
 
         playingInteractivityId = item.id
         playingActionIndex = actionIndex
@@ -1128,7 +1129,10 @@ class PlayerViewModel @Inject constructor(
         if (playingInteractivityId != null) return false
         val next = interactivityQueue.poll() ?: return false
         Log.i(TAG, "draining interactivity queue -> $next")
-        triggerInteractivity(next, SOURCE_QUEUE)
+        // Play it outright: going back through activate() re-queued an `enqueue` item forever.
+        val item = interactivityStore.byId(next) ?: return drainInteractivityQueue()
+        val trigger = interactivityStore.primaryTrigger(item) ?: return drainInteractivityQueue()
+        playInteractivity(item, trigger, SOURCE_QUEUE, actionIndex = 0)
         return playingInteractivityId != null
     }
 
