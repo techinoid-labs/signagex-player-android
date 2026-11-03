@@ -22,6 +22,9 @@ import java.util.concurrent.Executors
  * - `POST|GET /trigger/{value}`      fire every interactivity whose Local API value it contains
  * - `POST|GET /campaign/current/stop` end the current item and move the loop on
  * - `GET /playback/status`           what is playing, as JSON
+ * - `GET /attribute[/{name}]`          player attributes (what web apps read with getPlayerAttribute)
+ * - `PUT|POST /attribute/{name}/{value}` (or `?value=`, or a JSON/text body) sets one;
+ *   `DELETE /attribute/{name}` removes it. Every open web app is told.
  *
  * It listens on loopback only (127.0.0.1:5544): apps, kiosk software and bridges running on the
  * device itself can drive the screen, but nothing on the LAN can. Requests are handed to the
@@ -36,6 +39,15 @@ object LocalApiServer {
 
     /** What `/playback/status` reports; set by the player view model. */
     @Volatile var status: () -> JSONObject = { JSONObject() }
+
+    /** Player attributes (the web app SDK's store); set by the MQTT service. */
+    interface Attributes {
+        fun all(): Map<String, Any>
+        fun set(changes: Map<String, Any?>)
+    }
+
+    @Volatile var attributes: Attributes? = null
+    private const val MAX_BODY = 4096
 
     @Volatile private var socket: ServerSocket? = null
     private val pool = Executors.newFixedThreadPool(2)
@@ -73,15 +85,31 @@ object LocalApiServer {
                 sock.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
                 val requestLine = reader.readLine()?.take(MAX_REQUEST_LINE) ?: return
-                // Headers are read and ignored; the body is not needed by any endpoint.
+                var contentLength = 0
                 while (true) {
                     val header = reader.readLine() ?: break
                     if (header.isEmpty()) break
+                    if (header.startsWith("content-length:", ignoreCase = true)) {
+                        contentLength = header.substringAfter(':').trim().toIntOrNull() ?: 0
+                    }
                 }
+                // Only attribute writes use a body, and only a small one.
+                val requestBody = if (contentLength in 1..MAX_BODY) {
+                    val buf = CharArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = reader.read(buf, read, contentLength - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                    String(buf, 0, read)
+                } else ""
                 val parts = requestLine.split(" ")
                 val method = parts.getOrNull(0)?.uppercase() ?: ""
-                val path = parts.getOrNull(1)?.substringBefore('?') ?: ""
-                val (code, body) = route(context, method, path)
+                val target = parts.getOrNull(1) ?: ""
+                val (code, body) = route(
+                    context, method, target.substringBefore('?'), target.substringAfter('?', ""), requestBody,
+                )
                 respond(sock, code, body)
             } catch (e: Exception) {
                 Log.w(TAG, "bad request: ${e.message}")
@@ -89,7 +117,16 @@ object LocalApiServer {
         }
     }
 
-    internal fun route(context: Context?, method: String, path: String): Pair<Int, JSONObject> {
+    internal fun route(
+        context: Context?,
+        method: String,
+        path: String,
+        query: String = "",
+        requestBody: String = "",
+    ): Pair<Int, JSONObject> {
+        if (path == "/attribute" || path.startsWith("/attribute/")) {
+            return attribute(method, path, query, requestBody)
+        }
         if (method != "GET" && method != "POST") return 405 to error("method not allowed")
         return when {
             path.startsWith("/trigger/") -> {
@@ -113,10 +150,58 @@ object LocalApiServer {
         }
     }
 
+    private fun attribute(method: String, path: String, query: String, requestBody: String): Pair<Int, JSONObject> {
+        val store = attributes ?: return 503 to error("attributes unavailable")
+        val segments = path.removePrefix("/attribute").trim('/').split('/').filter { it.isNotEmpty() }
+            .map { URLDecoder.decode(it, "UTF-8") }
+        val name = segments.getOrNull(0)
+        return when (method) {
+            "GET" -> when (name) {
+                null -> 200 to JSONObject(store.all())
+                else -> store.all()[name]?.let { 200 to JSONObject().put("name", name).put("value", it) }
+                    ?: (404 to error("no attribute '$name'"))
+            }
+            "PUT", "POST" -> {
+                if (name.isNullOrBlank()) return 400 to error("missing attribute name")
+                val value: Any = segments.getOrNull(1)
+                    ?: queryValue(query)
+                    ?: bodyValue(requestBody)
+                    ?: return 400 to error("missing value")
+                store.set(mapOf(name to value))
+                200 to JSONObject().put("name", name).put("value", value)
+            }
+            "DELETE" -> {
+                if (name.isNullOrBlank()) return 400 to error("missing attribute name")
+                store.set(mapOf(name to null))
+                200 to JSONObject().put("name", name).put("deleted", true)
+            }
+            else -> 405 to error("method not allowed")
+        }
+    }
+
+    private fun queryValue(query: String): String? = query.split('&')
+        .firstOrNull { it.startsWith("value=") }
+        ?.let { URLDecoder.decode(it.removePrefix("value="), "UTF-8") }
+
+    /** `{"value": x}` keeps x's JSON type; any other body is taken as text. */
+    private fun bodyValue(body: String): Any? {
+        val text = body.trim()
+        if (text.isEmpty()) return null
+        val json = try {
+            JSONObject(text).takeIf { it.has("value") }?.get("value")
+        } catch (_: Exception) {
+            null
+        }
+        return json ?: text
+    }
+
     private fun error(message: String) = JSONObject().put("error", message)
 
     private fun respond(sock: Socket, code: Int, body: JSONObject) {
-        val reason = when (code) { 200 -> "OK"; 202 -> "Accepted"; 400 -> "Bad Request"; 404 -> "Not Found"; else -> "Method Not Allowed" }
+        val reason = when (code) {
+            200 -> "OK"; 202 -> "Accepted"; 400 -> "Bad Request"; 404 -> "Not Found"
+            503 -> "Service Unavailable"; else -> "Method Not Allowed"
+        }
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 $code $reason\r\nContent-Type: application/json\r\n" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"

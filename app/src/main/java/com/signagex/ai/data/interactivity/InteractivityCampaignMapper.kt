@@ -23,6 +23,7 @@ object InteractivityCampaignMapper {
 
     /** Used when neither the content nor the trigger states a usable duration. */
     private const val FALLBACK_DURATION_SECONDS = 10
+    const val MAX_REPEAT = 100
 
     fun toCampaign(interactivity: Interactivity, trigger: Trigger): Campaign? {
         val zones = trigger.content.orEmpty().flatMap { it.zones.orEmpty() }
@@ -110,11 +111,33 @@ object InteractivityCampaignMapper {
             zone.mediaItems.sumOf { it.settings?.duration ?: 0 }
         } ?: 0
 
-        return when {
+        val once = when {
             longestZone > 0 -> longestZone
             trigger.duration > 0 -> trigger.duration
             else -> FALLBACK_DURATION_SECONDS
         }
+        // "Repeat N times": the content plays N full times before the next action.
+        return once * (trigger.repeat ?: 1).coerceIn(1, MAX_REPEAT)
+    }
+
+    /**
+     * Plays [content] inside one region of [host] (the campaign on screen) instead of full
+     * screen: [host] keeps every other region, and the named one shows the trigger's media.
+     * Matches the region's CMS name (case-insensitive) or its number. Null when [host] has no
+     * such region, so the caller falls back to full screen.
+     */
+    fun intoRegion(host: Campaign, content: Campaign, region: String?): Campaign? {
+        val wanted = region?.trim().orEmpty()
+        if (wanted.isEmpty()) return null
+        val target = host.zones.firstOrNull { it.name?.trim().equals(wanted, ignoreCase = true) }
+            ?: host.zones.firstOrNull { it.id.toString() == wanted }
+            ?: return null
+        val media = content.zones.flatMap { it.mediaItems }
+        if (media.isEmpty()) return null
+        return content.copy(
+            resolution = host.resolution,
+            zones = host.zones.map { if (it === target) it.copy(mediaItems = media) else it },
+        )
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.signagex.ai.data.appsdk
 
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import android.content.Intent
 import android.content.Context
 import android.util.Log
 import com.signagex.ai.BuildConfig
@@ -154,6 +156,17 @@ class AppSdkController @Inject constructor(
 
                 "setPlayerAttributes" -> setPlayerAttributes(host, args)
 
+                // OnSign's signage.triggerInteractivity(value): the same as POST /trigger/{value}.
+                "triggerInteractivity" -> {
+                    val value = args.optString(0).trim()
+                    if (value.isNotEmpty()) {
+                        LocalBroadcastManager.getInstance(context).sendBroadcast(
+                            Intent(com.signagex.ai.data.interactivity.LocalApiServer.ACTION_TRIGGER)
+                                .putExtra(com.signagex.ai.data.interactivity.LocalApiServer.EXTRA_VALUE, value)
+                        )
+                    }
+                }
+
                 else -> {
                     Log.w(TAG, "app ${host.instanceId} called unsupported method '$method'")
                     id?.let { host.sendError(it, "Unsupported method: $method") }
@@ -289,6 +302,9 @@ class AppSdkController @Inject constructor(
      * Attribute changes from any other source (the CMS's `<player_code>/attrs`, a plugin).
      * A null value removes the key. Every open app is told.
      */
+    /** Every stored attribute, for the Local API's `GET /attribute`. */
+    fun attributeValues(): Map<String, Any> = attributeStore.values()
+
     fun applyExternalAttributes(changes: Map<String, Any?>, source: String) {
         val changed = attributeStore.put(changes, source)
         if (changed.isNotEmpty()) pushAttributes(changed, except = null)
@@ -377,6 +393,7 @@ class AppSdkController @Inject constructor(
             "getPlayerAttribute",
             "setPlayerAttribute",
             "setPlayerAttributes",
+            "triggerInteractivity",
         )
     }
 }
