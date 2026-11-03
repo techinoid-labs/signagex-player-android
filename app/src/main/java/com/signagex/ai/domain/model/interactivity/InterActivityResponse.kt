@@ -107,6 +107,12 @@ data class Trigger(
     @SerializedName("trigger_type") val triggerType: String? = null,
     @SerializedName("playing_loop") val playingLoop: Boolean = false,
 
+    /** Region of the campaign on screen to play inside ("Target region"); blank = full screen. */
+    @SerializedName("named_region") val namedRegion: String? = null,
+
+    /** Full plays of this action's content before the next action (null = 1). */
+    val repeat: Int? = null,
+
     /** Seconds. Used only as a fallback — see InteractivityCampaignMapper.displayDurationSeconds. */
     val duration: Int = 0,
     val transition: String? = null,

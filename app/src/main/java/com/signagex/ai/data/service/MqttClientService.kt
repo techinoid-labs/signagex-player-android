@@ -85,6 +85,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     lateinit var mPref: SharedPrefsHelper
 
     @Inject
+    lateinit var appSdkController: com.signagex.ai.data.appsdk.AppSdkController
+
+    @Inject
     lateinit var logManager: LogQueueManager
 
     @Inject
@@ -229,6 +232,16 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         playerInformation = PlayerInformation(this)
         com.signagex.ai.data.settings.PlayerConfig.onUpdate = ::reportConfiguration
         // Trigger and Interactivity → Local API (127.0.0.1:5544); see LocalApiServer.
+        com.signagex.ai.data.interactivity.LocalApiServer.attributes =
+            object : com.signagex.ai.data.interactivity.LocalApiServer.Attributes {
+                override fun all() = appSdkController.attributeValues()
+                override fun set(changes: Map<String, Any?>) {
+                    // Store writes and app pushes belong on the main thread, like app calls.
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        appSdkController.applyExternalAttributes(changes, source = "local_api")
+                    }
+                }
+            }
         com.signagex.ai.data.interactivity.LocalApiServer.start(this)
         resourceUsageCollector = ResourceUsageCollector(this)
         playerStateStore = PlayerStateStore(this)

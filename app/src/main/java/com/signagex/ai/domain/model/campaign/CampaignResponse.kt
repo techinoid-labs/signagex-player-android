@@ -76,5 +76,7 @@ data class CampaignZone(
     val width: Int,
     val height: Int,
     val mediaItems: List<MediaItem>,
+    /** Region name from the CMS (campaign region / composition object), for targeted triggers. */
+    val name: String? = null,
 ) : Serializable
 

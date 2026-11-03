@@ -1032,7 +1032,17 @@ class PlayerViewModel @Inject constructor(
         source: String,
         actionIndex: Int = 0,
     ) {
-        val campaign = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
+        val content = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
+        // "Target region": inside one region of the campaign on screen, else full screen.
+        val onScreen = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == currentPlayingCampaignId }
+        val campaign = onScreen
+            // Gson can leave "non-null" fields null on the host; copy() then throws. Full screen instead.
+            ?.let { runCatching { InteractivityCampaignMapper.intoRegion(it, content, trigger.namedRegion) }.getOrNull() }
+            ?: content.also {
+                if (!trigger.namedRegion.isNullOrBlank()) {
+                    Log.i(TAG, "'${item.name}': region '${trigger.namedRegion}' not on screen, playing full screen")
+                }
+            }
 
         val missing = DownloadHelper.getDownloadableMedia(listOf(campaign), application)
         if (missing.isNotEmpty()) {
@@ -1056,20 +1066,27 @@ class PlayerViewModel @Inject constructor(
             UIManager.DisplayMedia(
                 campaign,
                 InteractivityCampaignMapper.PLAYBACK_TYPE,
-                // CMS "Run now" is on_demand; touch, key and queued activations are interactivity.
-                playbackReason = if (source == SOURCE_ON_DEMAND) {
-                    com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND
-                } else {
-                    com.signagex.ai.data.pop.ContentPlayReport.REASON_INTERACTIVITY
-                },
+                playbackReason = playbackReasonFor(source),
             )
         )
 
-        val seconds = InteractivityCampaignMapper.displayDurationSeconds(campaign.zones, trigger)
+        val seconds = InteractivityCampaignMapper.displayDurationSeconds(content.zones, trigger)
         interactivityEndJob = viewModelScope.launch {
             delay(seconds * 1000L)
             onInteractivityFinished(item.id, source)
         }
+    }
+
+    /**
+     * Why it played, for proof-of-play reports: CMS "Run now" is on_demand, the Local API and
+     * web apps are api, a person touching or pressing a key is interactivity, and clock-driven
+     * activations (specific time, idle timeout) are trigger.
+     */
+    private fun playbackReasonFor(source: String): String = when (source) {
+        SOURCE_ON_DEMAND -> com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND
+        SOURCE_LOCAL_API -> com.signagex.ai.data.pop.ContentPlayReport.REASON_API
+        SOURCE_KEY_PRESS, SOURCE_TOUCH, SOURCE_QUEUE -> com.signagex.ai.data.pop.ContentPlayReport.REASON_INTERACTIVITY
+        else -> com.signagex.ai.data.pop.ContentPlayReport.REASON_TRIGGER
     }
 
     private fun onInteractivityFinished(interactivityId: String, source: String = SOURCE_QUEUE) {
