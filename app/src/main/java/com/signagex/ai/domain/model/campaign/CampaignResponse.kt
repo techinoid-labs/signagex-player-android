@@ -36,7 +36,15 @@ data class Campaign(
     /** The campaign's own tags, for `playbackInfo().campaign.tags` in web apps. */
     val campaign_tags: List<String>? = null,
 
-    ) : Serializable
+    /**
+     * How it was published ("How to play it"): `loop` (default, the normal rotation) or
+     * `on_demand` — downloaded, but played only when the CMS fires it (play_on_demand).
+     */
+    val play_mode: String? = null,
+
+    ) : Serializable {
+    val isOnDemand: Boolean get() = play_mode.equals("on_demand", ignoreCase = true)
+}
 
 data class Resolution(
     val width: Int,

@@ -41,6 +41,12 @@ class MqttMessageManager(val context: Context) {
         /** CMS "Run now" for an on-demand interactivity. Carries [EXTRA_INTERACTIVITY_ID]. */
         const val RUN_INTERACTIVITY = "com.signagex.RUN_INTERACTIVITY"
         const val EXTRA_INTERACTIVITY_ID = "interactivity_id"
+
+        const val PLAY_ON_DEMAND = "com.signagex.PLAY_ON_DEMAND"
+        const val STOP_ON_DEMAND = "com.signagex.STOP_ON_DEMAND"
+        const val EXTRA_CAMPAIGN_ID = "campaign_id"
+        const val EXTRA_REPEAT = "repeat"
+        const val EXTRA_MODE = "mode"
     }
 
     private val TAG = "MqttMessageManager"
@@ -197,6 +203,28 @@ class MqttMessageManager(val context: Context) {
 
                 InputAction.RUN_INTERACTIVITY -> {
                     handleRunInteractivity(jsonObject)
+                    return MqttInstantAction.NoActionRequired
+                }
+
+                InputAction.PLAY_ON_DEMAND -> {
+                    // {campaign_id, repeat (0 = until stopped or midnight), mode: play|queue|playqueue}
+                    val data = jsonObject.optJSONObject("data") ?: jsonObject
+                    val campaignId = data.optString("campaign_id").takeIf { it.isNotBlank() }
+                    if (campaignId == null) {
+                        Log.e(TAG, "play_on_demand without campaign_id — ignoring")
+                    } else {
+                        LocalBroadcastManager.getInstance(context).sendBroadcast(
+                            Intent(PLAY_ON_DEMAND)
+                                .putExtra(EXTRA_CAMPAIGN_ID, campaignId)
+                                .putExtra(EXTRA_REPEAT, data.optInt("repeat", 1))
+                                .putExtra(EXTRA_MODE, data.optString("mode", "play"))
+                        )
+                    }
+                    return MqttInstantAction.NoActionRequired
+                }
+
+                InputAction.STOP_ON_DEMAND -> {
+                    LocalBroadcastManager.getInstance(context).sendBroadcast(Intent(STOP_ON_DEMAND))
                     return MqttInstantAction.NoActionRequired
                 }
 

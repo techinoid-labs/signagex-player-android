@@ -22,6 +22,7 @@ import com.signagex.ai.data.downloader.DownloadManagerHelper
 import com.signagex.ai.data.interactivity.InteractivityCampaignMapper
 import com.signagex.ai.data.interactivity.InteractivityScheduler
 import com.signagex.ai.data.interactivity.InteractivityStore
+import com.signagex.ai.data.interactivity.LocalApiServer
 import com.signagex.ai.data.mqtt.MqttMessageManager
 import com.signagex.ai.data.webapp.SignageJsBridge
 import com.signagex.ai.data.repository.SharedPrefsHelper
@@ -91,6 +92,13 @@ class PlayerViewModel @Inject constructor(
         private const val SOURCE_TOUCH = "touch_region"
         private const val SOURCE_ON_DEMAND = "on_demand"
         private const val SOURCE_QUEUE = "queue"
+        private const val SOURCE_LOCAL_API = "local_api"
+        private const val SOURCE_TIMEOUT = "interactivity_timeout"
+
+        /** play_on_demand modes, as OnSign's HTTP trigger names them. */
+        private const val MODE_PLAY = "play"
+        private const val MODE_QUEUE = "queue"
+        private const val MODE_PLAY_QUEUE = "playqueue"
 
         /**
          * Minimum gap between two `signage.stopCurrentCampaign()` calls. A page that is the only
@@ -240,6 +248,7 @@ class PlayerViewModel @Inject constructor(
         configRuntime.stop()
         cancelDuration()
         cancelInteractivityTimeout()
+        interactivityScheduler.cancelAll()
 
         // SGX-007: Unregister broadcast receivers to prevent memory leaks
         receiversRegistered = false
@@ -257,6 +266,13 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun startSession(activity: android.app.Activity? = null) {
+        LocalApiServer.status = {
+            org.json.JSONObject()
+                .put("visible", closedState == null)
+                .put("playing", playingInteractivityId != null || currentPlayingCampaignId != null)
+                .put("campaign_id", currentPlayingCampaignId ?: org.json.JSONObject.NULL)
+                .put("interactivity_id", playingInteractivityId ?: org.json.JSONObject.NULL)
+        }
         startSignage(activity = activity)
         configRuntime.start()
         registerReceiver()
@@ -456,6 +472,14 @@ class PlayerViewModel @Inject constructor(
 
                 DEVICE_DETAILS_CHANGED -> onDeviceDetailsChanged()
 
+                MqttMessageManager.PLAY_ON_DEMAND -> playOnDemand(
+                    p1.getStringExtra(MqttMessageManager.EXTRA_CAMPAIGN_ID).orEmpty(),
+                    p1.getIntExtra(MqttMessageManager.EXTRA_REPEAT, 1),
+                    p1.getStringExtra(MqttMessageManager.EXTRA_MODE) ?: MODE_PLAY,
+                )
+
+                MqttMessageManager.STOP_ON_DEMAND -> stopOnDemand()
+
                 MqttMessageManager.INTERACTIVITY_RECEIVED -> refreshInteractivity()
 
                 MqttMessageManager.REMOTE_KEY_PRESS -> {
@@ -463,6 +487,10 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 SignageJsBridge.ACTION_STOP_CAMPAIGN -> stopCurrentCampaignFromWebApp()
+
+                LocalApiServer.ACTION_TRIGGER -> {
+                    p1.getStringExtra(LocalApiServer.EXTRA_VALUE)?.let { onLocalApi(it) }
+                }
 
                 MqttMessageManager.RUN_INTERACTIVITY -> {
                     p1.getStringExtra(MqttMessageManager.EXTRA_INTERACTIVITY_ID)
@@ -507,10 +535,13 @@ class PlayerViewModel @Inject constructor(
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
         intentFilter.addAction(DEVICE_DETAILS_CHANGED)
+        intentFilter.addAction(MqttMessageManager.PLAY_ON_DEMAND)
+        intentFilter.addAction(MqttMessageManager.STOP_ON_DEMAND)
         intentFilter.addAction(MqttMessageManager.INTERACTIVITY_RECEIVED)
         intentFilter.addAction(MqttMessageManager.REMOTE_KEY_PRESS)
         intentFilter.addAction(MqttMessageManager.SUPPRESS_KEY_TRIGGERS)
         intentFilter.addAction(MqttMessageManager.RUN_INTERACTIVITY)
+        intentFilter.addAction(LocalApiServer.ACTION_TRIGGER)
         intentFilter.addAction(SignageJsBridge.ACTION_STOP_CAMPAIGN)
         getInstance(application).registerReceiver(appReceiver, intentFilter)
 
@@ -535,6 +566,12 @@ class PlayerViewModel @Inject constructor(
             Log.i(TAG, "outside working hours — not rotating campaigns")
             return
         }
+        if (onDemandCampaignId != null) {
+            Log.i(TAG, "on-demand $onDemandCampaignId is on screen — deferring campaign rotation")
+            return
+        }
+        // Queued on-demand content (mode queue / playqueue) waits for a content boundary.
+        pendingOnDemand.poll()?.let { (id, repeat) -> playOnDemand(id, repeat, MODE_PLAY); return }
         // The end of a campaign is the content boundary a queued `enqueue` has been waiting for.
         if (drainInteractivityQueue()) return
 
@@ -564,7 +601,7 @@ class PlayerViewModel @Inject constructor(
             logManager.addLog("player_logs", "Playing campaign: ${scheduledCampaign.campaign_name} (${scheduledCampaign.campaign_id})", LogLevel.INFO, "")
             scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
                 Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
-                if (mPlaylist.getCampaignList().size == 1) {
+                if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
                     setDuration(Int.MAX_VALUE)
                 } else {
                     setDuration(it)
@@ -625,7 +662,9 @@ class PlayerViewModel @Inject constructor(
         var index = startIndex
         while (checkedCount < campaigns.size) {
             val campaign = campaigns[index]
-            if (isCampaignScheduled(campaign) && (!downloadsDeferred || isFullyDownloaded(campaign))) {
+            if (!campaign.isOnDemand && isCampaignScheduled(campaign) &&
+                (!downloadsDeferred || isFullyDownloaded(campaign))
+            ) {
                 mPlaylist.setCampaignIndex(index)
                 Log.d(TAG, "Found scheduled campaign at index $index: ${campaign.campaign_name}")
                 return campaign
@@ -665,6 +704,85 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+
+    // ====================================================================== on demand
+
+    /** The on-demand campaign holding the screen, if any. */
+    @Volatile private var onDemandCampaignId: String? = null
+    private var onDemandJob: Job? = null
+    /** Waiting on-demand plays: (campaign id, repeat). */
+    private val pendingOnDemand = ConcurrentLinkedQueue<Pair<String, Int>>()
+
+    /**
+     * Plays content published "On demand" (OnSign's "How to play it → Play On-Demand"): it is
+     * never in the rotation, only here. [repeat] full plays, or with 0 until stopped or midnight.
+     * [mode]: `play` interrupts and clears the queue, `queue` waits for the current item to end,
+     * `playqueue` interrupts only normal loop playback and queues behind anything triggered.
+     */
+    fun playOnDemand(campaignId: String, repeat: Int, mode: String) {
+        if (closedState != null) {
+            Log.i(TAG, "on-demand $campaignId ignored — outside working hours")
+            return
+        }
+        val campaign = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == campaignId } ?: run {
+            Log.w(TAG, "on-demand $campaignId is not published to this player")
+            logManager.addLog("player_logs", "On-demand $campaignId skipped: not published to this player", LogLevel.WARNING, "")
+            return
+        }
+        val busy = onDemandCampaignId != null || playingInteractivityId != null
+        when (mode.trim().lowercase()) {
+            MODE_QUEUE -> { pendingOnDemand.add(campaignId to repeat); return }
+            MODE_PLAY_QUEUE -> if (busy) { pendingOnDemand.add(campaignId to repeat); return }
+            else -> pendingOnDemand.clear()
+        }
+        if (DownloadHelper.getDownloadableMedia(listOf(campaign), application).isNotEmpty()) {
+            Log.w(TAG, "on-demand $campaignId still downloading — not playing yet")
+            return
+        }
+
+        cancelDuration()
+        onDemandJob?.cancel()
+        onDemandCampaignId = campaignId
+        currentPlayingCampaignId = campaignId
+        logManager.addLog("player_logs", "On-demand: playing ${campaign.campaign_name} ($campaignId), repeat $repeat", LogLevel.INFO, "")
+        _uiManager.postValue(
+            UIManager.DisplayMedia(
+                campaign,
+                "playbackType",
+                playbackReason = com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND,
+            )
+        )
+        val oneRun = (campaign.campaign_settings.duration.toIntOrNull() ?: 30).coerceAtLeast(1) * 1000L
+        val total = if (repeat <= 0) millisToMidnight() else oneRun * repeat
+        onDemandJob = viewModelScope.launch {
+            delay(total)
+            finishOnDemand()
+        }
+    }
+
+    fun stopOnDemand() {
+        if (onDemandCampaignId == null && pendingOnDemand.isEmpty()) return
+        pendingOnDemand.clear()
+        finishOnDemand()
+    }
+
+    private fun finishOnDemand() {
+        onDemandJob?.cancel()
+        onDemandJob = null
+        onDemandCampaignId = null
+        currentPlayingCampaignId = null
+        Handler(Looper.getMainLooper()).post { displayNextCampaign() }
+    }
+
+    private fun millisToMidnight(): Long {
+        val now = java.util.Calendar.getInstance()
+        val midnight = (now.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return (midnight.timeInMillis - now.timeInMillis).coerceAtLeast(1_000L)
+    }
 
     // ====================================================================== configuration
 
@@ -756,8 +874,16 @@ class PlayerViewModel @Inject constructor(
      * idle window. Built lazily so it is not constructed for a player that has no payload.
      */
     private val interactivityScheduler by lazy {
-        InteractivityScheduler(interactivityStore) { item, source -> activate(item, source) }
+        // Clock-driven activations pass the same restriction gate as every other source: an
+        // hourly trigger restricted to 09:00-17:00 used to fire at night.
+        InteractivityScheduler(interactivityStore) { item, source ->
+            if (interactivityStore.isAllowedNow(item, currentPlayerTags())) activate(item, source)
+            else Log.i(TAG, "'${item.name}' skipped ($source): restrictions not met")
+        }
     }
+
+    /** Which action of the playing item is on screen; actions run in order. */
+    private var playingActionIndex = 0
 
     /** Set while interactive content is on the glass, so normal playback knows to stand down. */
     @Volatile private var playingInteractivityId: String? = null
@@ -786,10 +912,42 @@ class PlayerViewModel @Inject constructor(
             return false
         }
 
-        val match = interactivityStore.matchKeyPress(key, currentPlayerTags()) ?: return false
-        Log.i(TAG, "key '$key' activated '${match.name}' (${match.id})")
-        activate(match, SOURCE_KEY_PRESS)
+        noteInteraction()
+        val matches = interactivityStore.matchKeyPress(key, currentPlayerTags())
+        if (matches.isEmpty()) return false
+        matches.forEach { match ->
+            Log.i(TAG, "key '$key' activated '${match.name}' (${match.id})")
+            activate(match, SOURCE_KEY_PRESS)
+        }
         return true
+    }
+
+    /**
+     * A Local API call (`POST /trigger/{value}` on the player, see LocalApiServer): activates
+     * every item whose Local API value it contains. Returns how many it activated.
+     */
+    fun onLocalApi(value: String): Int {
+        if (closedState != null) return 0
+        val matches = interactivityStore.matchLocalApi(value, currentPlayerTags())
+        matches.forEach { match ->
+            Log.i(TAG, "local API '$value' activated '${match.name}' (${match.id})")
+            activate(match, SOURCE_LOCAL_API)
+        }
+        if (matches.isEmpty()) Log.i(TAG, "local API '$value' matched no interactivity")
+        return matches.size
+    }
+
+    /**
+     * A touch or key press happened. Restarts the `interactivity_timeout` window, so the
+     * timeout item runs only once nobody has interacted for its number of seconds (OnSign's
+     * "reset the experience for the next visitor").
+     */
+    private fun noteInteraction() {
+        if (interactivityStore.idleTimeoutItem() == null) return
+        interactivityScheduler.armIdleTimeout {
+            val item = interactivityStore.idleTimeoutItem() ?: return@armIdleTimeout
+            if (interactivityStore.isAllowedNow(item, currentPlayerTags())) activate(item, SOURCE_TIMEOUT)
+        }
     }
 
     /**
@@ -798,11 +956,14 @@ class PlayerViewModel @Inject constructor(
      */
     fun onTouch(touchX: Float, touchY: Float, screenWidth: Int, screenHeight: Int): Boolean {
         if (closedState != null) return false
-        val match = interactivityStore
+        noteInteraction()
+        val matches = interactivityStore
             .matchTouch(touchX, touchY, screenWidth, screenHeight, currentPlayerTags())
-            ?: return false
-        Log.i(TAG, "touch ($touchX,$touchY) activated '${match.name}' (${match.id})")
-        activate(match, SOURCE_TOUCH)
+        if (matches.isEmpty()) return false
+        matches.forEach { match ->
+            Log.i(TAG, "touch ($touchX,$touchY) activated '${match.name}' (${match.id})")
+            activate(match, SOURCE_TOUCH)
+        }
         return true
     }
 
@@ -855,7 +1016,7 @@ class PlayerViewModel @Inject constructor(
         // "Play" / "Enqueue" / "Stop", so nothing ever matched and every activation fell through
         // to the unknown branch.
         when (trigger.triggerType?.trim()?.lowercase()) {
-            TRIGGER_PLAY -> playInteractivity(item, trigger, source)
+            TRIGGER_PLAY -> playInteractivity(item, trigger, source, actionIndex = 0)
             TRIGGER_STOP -> stopInteractivity(item)
             // `enqueue` waits for a content boundary even when the screen is free;
             // `enqueue_and_play` takes the screen straight away if nothing else holds it.
@@ -865,7 +1026,12 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun playInteractivity(item: Interactivity, trigger: Trigger, source: String) {
+    private fun playInteractivity(
+        item: Interactivity,
+        trigger: Trigger,
+        source: String,
+        actionIndex: Int = 0,
+    ) {
         val campaign = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
 
         val missing = DownloadHelper.getDownloadableMedia(listOf(campaign), application)
@@ -881,9 +1047,11 @@ class PlayerViewModel @Inject constructor(
         // Normal playback must not rotate to the next campaign underneath us.
         cancelDuration()
         interactivityEndJob?.cancel()
-        interactivityScheduler.cancelIdleTimeout()
+        // The idle window keeps running: it counts from the last touch / key press, which is
+        // usually what started this content. Cancelling it here meant the timeout never fired.
 
         playingInteractivityId = item.id
+        playingActionIndex = actionIndex
         _uiManager.postValue(
             UIManager.DisplayMedia(
                 campaign,
@@ -900,23 +1068,32 @@ class PlayerViewModel @Inject constructor(
         val seconds = InteractivityCampaignMapper.displayDurationSeconds(campaign.zones, trigger)
         interactivityEndJob = viewModelScope.launch {
             delay(seconds * 1000L)
-            onInteractivityFinished(item.id)
+            onInteractivityFinished(item.id, source)
         }
     }
 
-    private fun onInteractivityFinished(interactivityId: String) {
+    private fun onInteractivityFinished(interactivityId: String, source: String = SOURCE_QUEUE) {
         if (playingInteractivityId != interactivityId) return
-        playingInteractivityId = null
 
-        if (drainInteractivityQueue()) return
-
-        // `interactivity_timeout` is the quiet window before the screen goes back to its playlist.
-        // Without one, playback resumes as soon as the content has played out.
-        if (interactivityStore.idleTimeoutItem() != null) {
-            interactivityScheduler.armIdleTimeout { resumeNormalPlayback() }
-        } else {
-            resumeNormalPlayback()
+        // An item's actions run one after another ("play A, then B"); a `stop` action ends the
+        // chain. Only the first action used to run, whatever the CMS showed.
+        val item = interactivityStore.byId(interactivityId)
+        val next = item?.triggers.orEmpty().getOrNull(playingActionIndex + 1)
+        if (item != null && next != null) {
+            if (next.triggerType?.trim()?.lowercase() == TRIGGER_STOP) {
+                stopInteractivity(item)
+            } else {
+                playInteractivity(item, next, source, playingActionIndex + 1)
+            }
+            return
         }
+
+        playingInteractivityId = null
+        playingActionIndex = 0
+        if (drainInteractivityQueue()) return
+        // Back to the loop. The interactivity_timeout window is armed by the last touch or key
+        // press (noteInteraction), not by the end of triggered content.
+        resumeNormalPlayback()
     }
 
     private fun stopInteractivity(item: Interactivity) {
@@ -952,7 +1129,10 @@ class PlayerViewModel @Inject constructor(
         if (playingInteractivityId != null) return false
         val next = interactivityQueue.poll() ?: return false
         Log.i(TAG, "draining interactivity queue -> $next")
-        triggerInteractivity(next, SOURCE_QUEUE)
+        // Play it outright: going back through activate() re-queued an `enqueue` item forever.
+        val item = interactivityStore.byId(next) ?: return drainInteractivityQueue()
+        val trigger = interactivityStore.primaryTrigger(item) ?: return drainInteractivityQueue()
+        playInteractivity(item, trigger, SOURCE_QUEUE, actionIndex = 0)
         return playingInteractivityId != null
     }
 
@@ -1018,12 +1198,18 @@ class PlayerViewModel @Inject constructor(
         durationJob?.cancel()
     }
 
+    /**
+     * Ends whatever interactivity is on screen. Clock-driven activations stay armed: a campaign
+     * becoming invalid used to cancel every specific-time and hourly trigger until the next
+     * payload or a restart.
+     */
     private fun cancelInteractivityTimeout() {
         interactivityEndJob?.cancel()
         interactivityEndJob = null
         interactivityQueue.clear()
         playingInteractivityId = null
-        interactivityScheduler.cancelAll()
+        playingActionIndex = 0
+        interactivityScheduler.cancelIdleTimeout()
     }
 
     /**

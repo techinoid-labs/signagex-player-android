@@ -29,15 +29,30 @@ object InteractivityMatcher {
      */
     fun parse(json: String): List<Interactivity> = try {
         gson.fromJson(json, InteractivityData::class.java)?.interactivity.orEmpty()
-            .filter { it.id.isNotEmpty() }
+            // A paused trigger stays configured in the CMS but must not react to anything.
+            .filter { it.id.isNotEmpty() && !it.pause }
     } catch (e: Exception) {
         Log.e(TAG, "failed to parse interactivity payload (${json.length} chars)", e)
         emptyList()
     }
 
-    /** The trigger that drives playback. The CMS authors one; later entries are ignored. */
+    /** The first action. Its type (play / enqueue / stop) decides how the item takes the screen. */
     fun primaryTrigger(interactivity: Interactivity): com.signagex.ai.domain.model.interactivity.Trigger? =
         interactivity.triggers.orEmpty().firstOrNull()
+
+    /**
+     * Which of [matches] an input event activates, in order: the first, then each following one
+     * for as long as the previous allows the event to carry on (`propagate`). OnSign's rule, so
+     * overlapping touch areas or shared keys do not all fire at once unless asked to.
+     */
+    fun propagated(matches: List<Interactivity>): List<Interactivity> {
+        val out = mutableListOf<Interactivity>()
+        for (item in matches) {
+            out += item
+            if (!item.propagate) break
+        }
+        return out
+    }
 
     // ---------------------------------------------------------------- gating
 
@@ -115,13 +130,43 @@ object InteractivityMatcher {
         items: List<Interactivity>,
         key: String,
         playerTags: List<String>? = null,
-    ): Interactivity? {
+    ): List<Interactivity> {
         val wanted = key.trim().lowercase()
-        if (wanted.isEmpty()) return null
+        if (wanted.isEmpty()) return emptyList()
 
-        return items.firstOrNull { item ->
+        return propagated(items.filter { item ->
             item.keyPress.orEmpty().any { it.trim().lowercase() == wanted } &&
                 isAllowedNow(engine, item, playerTags)
+        })
+    }
+
+    /**
+     * Items a Local API call activates (`POST /trigger/{value}` on the player). OnSign matches
+     * "contains": a configured `brazil-goal` fires for `brazil-goal-2`. A configured value that
+     * is a valid regular expression is also tried as one.
+     */
+    fun matchLocalApi(
+        engine: RestrictionEngine,
+        items: List<Interactivity>,
+        value: String,
+        playerTags: List<String>? = null,
+    ): List<Interactivity> {
+        val received = value.trim()
+        if (received.isEmpty()) return emptyList()
+        return propagated(items.filter { item ->
+            item.localApi.orEmpty().any { pattern -> localApiMatches(pattern, received) } &&
+                isAllowedNow(engine, item, playerTags)
+        })
+    }
+
+    internal fun localApiMatches(pattern: String, received: String): Boolean {
+        val p = pattern.trim()
+        if (p.isEmpty()) return false
+        if (received.contains(p, ignoreCase = true)) return true
+        return try {
+            Regex(p, RegexOption.IGNORE_CASE).containsMatchIn(received)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -141,30 +186,31 @@ object InteractivityMatcher {
         screenWidth: Int,
         screenHeight: Int,
         playerTags: List<String>? = null,
-    ): Interactivity? {
+    ): List<Interactivity> {
         if (screenWidth <= 0 || screenHeight <= 0) {
             Log.w(TAG, "touch ignored: screen reported as ${screenWidth}x$screenHeight")
-            return null
+            return emptyList()
         }
 
         val candidates = items.filter { it.touchRegion && !it.control.isNullOrEmpty() }
         if (candidates.isEmpty()) {
             Log.d(TAG, "touch at ($touchX,$touchY): no item declares a touch region")
-            return null
+            return emptyList()
         }
 
-        return candidates.firstOrNull { item ->
+        val hits = candidates.filter { item ->
             item.control.orEmpty().any { control ->
                 control.contains(item, touchX, touchY, screenWidth, screenHeight)
             } && isAllowedNow(engine, item, playerTags)
-        } ?: run {
+        }
+        if (hits.isEmpty()) {
             Log.i(
                 TAG,
                 "touch at ($touchX,$touchY) on ${screenWidth}x$screenHeight matched none of " +
                     "${candidates.size} touch-region item(s)"
             )
-            null
         }
+        return propagated(hits)
     }
 
     private fun ControlRegion.contains(
