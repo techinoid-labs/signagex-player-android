@@ -14,6 +14,9 @@ enum class InputAction(val command: String?) {
     /** CMS "Run now" for an on-demand interactivity. Carries `data.interactivity_id`. */
     RUN_INTERACTIVITY(null),
 
+    /** Play / stop content published "On demand" (Campaign.play_mode). */
+    PLAY_ON_DEMAND(null), STOP_ON_DEMAND(null),
+
     /** Proof-of-play screenshot now. Carries `data.request_id`, `data.campaign_id`. */
     CAPTURE_PROOF_SCREENSHOT(null),
 

@@ -95,6 +95,11 @@ class PlayerViewModel @Inject constructor(
         private const val SOURCE_LOCAL_API = "local_api"
         private const val SOURCE_TIMEOUT = "interactivity_timeout"
 
+        /** play_on_demand modes, as OnSign's HTTP trigger names them. */
+        private const val MODE_PLAY = "play"
+        private const val MODE_QUEUE = "queue"
+        private const val MODE_PLAY_QUEUE = "playqueue"
+
         /**
          * Minimum gap between two `signage.stopCurrentCampaign()` calls. A page that is the only
          * thing in the playlist is re-displayed by its own request, so without this a widget with
@@ -467,6 +472,14 @@ class PlayerViewModel @Inject constructor(
 
                 DEVICE_DETAILS_CHANGED -> onDeviceDetailsChanged()
 
+                MqttMessageManager.PLAY_ON_DEMAND -> playOnDemand(
+                    p1.getStringExtra(MqttMessageManager.EXTRA_CAMPAIGN_ID).orEmpty(),
+                    p1.getIntExtra(MqttMessageManager.EXTRA_REPEAT, 1),
+                    p1.getStringExtra(MqttMessageManager.EXTRA_MODE) ?: MODE_PLAY,
+                )
+
+                MqttMessageManager.STOP_ON_DEMAND -> stopOnDemand()
+
                 MqttMessageManager.INTERACTIVITY_RECEIVED -> refreshInteractivity()
 
                 MqttMessageManager.REMOTE_KEY_PRESS -> {
@@ -522,6 +535,8 @@ class PlayerViewModel @Inject constructor(
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED)
         intentFilter.addAction(MQTT_MESSAGE_RECEIVED_DELETE_PLAYER)
         intentFilter.addAction(DEVICE_DETAILS_CHANGED)
+        intentFilter.addAction(MqttMessageManager.PLAY_ON_DEMAND)
+        intentFilter.addAction(MqttMessageManager.STOP_ON_DEMAND)
         intentFilter.addAction(MqttMessageManager.INTERACTIVITY_RECEIVED)
         intentFilter.addAction(MqttMessageManager.REMOTE_KEY_PRESS)
         intentFilter.addAction(MqttMessageManager.SUPPRESS_KEY_TRIGGERS)
@@ -551,6 +566,12 @@ class PlayerViewModel @Inject constructor(
             Log.i(TAG, "outside working hours — not rotating campaigns")
             return
         }
+        if (onDemandCampaignId != null) {
+            Log.i(TAG, "on-demand $onDemandCampaignId is on screen — deferring campaign rotation")
+            return
+        }
+        // Queued on-demand content (mode queue / playqueue) waits for a content boundary.
+        pendingOnDemand.poll()?.let { (id, repeat) -> playOnDemand(id, repeat, MODE_PLAY); return }
         // The end of a campaign is the content boundary a queued `enqueue` has been waiting for.
         if (drainInteractivityQueue()) return
 
@@ -580,7 +601,7 @@ class PlayerViewModel @Inject constructor(
             logManager.addLog("player_logs", "Playing campaign: ${scheduledCampaign.campaign_name} (${scheduledCampaign.campaign_id})", LogLevel.INFO, "")
             scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
                 Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
-                if (mPlaylist.getCampaignList().size == 1) {
+                if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
                     setDuration(Int.MAX_VALUE)
                 } else {
                     setDuration(it)
@@ -641,7 +662,9 @@ class PlayerViewModel @Inject constructor(
         var index = startIndex
         while (checkedCount < campaigns.size) {
             val campaign = campaigns[index]
-            if (isCampaignScheduled(campaign) && (!downloadsDeferred || isFullyDownloaded(campaign))) {
+            if (!campaign.isOnDemand && isCampaignScheduled(campaign) &&
+                (!downloadsDeferred || isFullyDownloaded(campaign))
+            ) {
                 mPlaylist.setCampaignIndex(index)
                 Log.d(TAG, "Found scheduled campaign at index $index: ${campaign.campaign_name}")
                 return campaign
@@ -681,6 +704,85 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+
+    // ====================================================================== on demand
+
+    /** The on-demand campaign holding the screen, if any. */
+    @Volatile private var onDemandCampaignId: String? = null
+    private var onDemandJob: Job? = null
+    /** Waiting on-demand plays: (campaign id, repeat). */
+    private val pendingOnDemand = ConcurrentLinkedQueue<Pair<String, Int>>()
+
+    /**
+     * Plays content published "On demand" (OnSign's "How to play it → Play On-Demand"): it is
+     * never in the rotation, only here. [repeat] full plays, or with 0 until stopped or midnight.
+     * [mode]: `play` interrupts and clears the queue, `queue` waits for the current item to end,
+     * `playqueue` interrupts only normal loop playback and queues behind anything triggered.
+     */
+    fun playOnDemand(campaignId: String, repeat: Int, mode: String) {
+        if (closedState != null) {
+            Log.i(TAG, "on-demand $campaignId ignored — outside working hours")
+            return
+        }
+        val campaign = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == campaignId } ?: run {
+            Log.w(TAG, "on-demand $campaignId is not published to this player")
+            logManager.addLog("player_logs", "On-demand $campaignId skipped: not published to this player", LogLevel.WARNING, "")
+            return
+        }
+        val busy = onDemandCampaignId != null || playingInteractivityId != null
+        when (mode.trim().lowercase()) {
+            MODE_QUEUE -> { pendingOnDemand.add(campaignId to repeat); return }
+            MODE_PLAY_QUEUE -> if (busy) { pendingOnDemand.add(campaignId to repeat); return }
+            else -> pendingOnDemand.clear()
+        }
+        if (DownloadHelper.getDownloadableMedia(listOf(campaign), application).isNotEmpty()) {
+            Log.w(TAG, "on-demand $campaignId still downloading — not playing yet")
+            return
+        }
+
+        cancelDuration()
+        onDemandJob?.cancel()
+        onDemandCampaignId = campaignId
+        currentPlayingCampaignId = campaignId
+        logManager.addLog("player_logs", "On-demand: playing ${campaign.campaign_name} ($campaignId), repeat $repeat", LogLevel.INFO, "")
+        _uiManager.postValue(
+            UIManager.DisplayMedia(
+                campaign,
+                "playbackType",
+                playbackReason = com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND,
+            )
+        )
+        val oneRun = (campaign.campaign_settings.duration.toIntOrNull() ?: 30).coerceAtLeast(1) * 1000L
+        val total = if (repeat <= 0) millisToMidnight() else oneRun * repeat
+        onDemandJob = viewModelScope.launch {
+            delay(total)
+            finishOnDemand()
+        }
+    }
+
+    fun stopOnDemand() {
+        if (onDemandCampaignId == null && pendingOnDemand.isEmpty()) return
+        pendingOnDemand.clear()
+        finishOnDemand()
+    }
+
+    private fun finishOnDemand() {
+        onDemandJob?.cancel()
+        onDemandJob = null
+        onDemandCampaignId = null
+        currentPlayingCampaignId = null
+        Handler(Looper.getMainLooper()).post { displayNextCampaign() }
+    }
+
+    private fun millisToMidnight(): Long {
+        val now = java.util.Calendar.getInstance()
+        val midnight = (now.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return (midnight.timeInMillis - now.timeInMillis).coerceAtLeast(1_000L)
+    }
 
     // ====================================================================== configuration
 
