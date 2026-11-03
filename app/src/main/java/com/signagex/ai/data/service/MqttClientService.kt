@@ -1,5 +1,6 @@
 package com.signagex.ai.data.service
 
+import com.signagex.ai.data.settings.AppUpdater
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.NotificationChannel
@@ -433,6 +434,15 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         try {
             val jsonObject = JSONObject(message)
             val action = jsonObject.optString("action")
+            if (action == "android_ota_v1") {
+                val code = mPref.getString(PREF_DEVICE_CODE) ?: return
+                asyncScope.launch(IO) {
+                    AppUpdater.receive(applicationContext, jsonObject, code, deviceIdentity) {
+                        publishPlayerInformation(code)
+                    }
+                }
+                return
+            }
             // All remote input/capture now requires a signed, expiring v2 session.
             if (action.lowercase() in setOf("start_remote_view", "stop_remote_view", "high_res", "low_res", "click", "scroll", "long_press", "send_text", "press_back", "press_home", "screen_rotate", "remote_v2", "image", "remote_ack", "remote_summary")) return
             // Our own acknowledgement, handed back because we subscribe to this topic.
@@ -469,8 +479,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    private val deviceIdentity by lazy { com.signagex.ai.data.remote.RemoteCrypto(this) }
     private val remoteControl by lazy {
-        com.signagex.ai.data.remote.RemoteControl(this, mqttClientHelper,
+        com.signagex.ai.data.remote.RemoteControl(this, mqttClientHelper, deviceIdentity,
             { mPref.getString(PREF_DEVICE_CODE) }) { enabled, high ->
             screenCaptureManager.mode = if (high) com.signagex.ai.data.screencapture.RemoteViewMode.HIGH else com.signagex.ai.data.screencapture.RemoteViewMode.LOW
             if (enabled) startRemoveView() else stopRemoteView()
@@ -558,7 +569,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         try {
             playerInfoJson.put(
                 "capabilities",
-                com.signagex.ai.data.settings.ConfigurationReport.capabilities(Utils.isFireTVDevice(application), rooted),
+                com.signagex.ai.data.settings.ConfigurationReport.capabilities(Utils.isFireTVDevice(application), rooted).put("android_ota", AppUpdater.report(this, topic, rooted, deviceIdentity)),
             )
         } catch (e: Exception) {
             Log.w(TAG, "capabilities not added: ${e.message}")

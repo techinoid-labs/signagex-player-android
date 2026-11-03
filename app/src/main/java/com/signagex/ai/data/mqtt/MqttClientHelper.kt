@@ -121,6 +121,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     // Parsing our own messages wastes CPU and can trigger redundant playlist reloads.
                     try {
                         val json = JSONObject(msgStr)
+                        if (json.optString("action") == "android_ota_v1" && message?.isRetained == true) return
                         if (json.optString("sender") == "android") {
                             Log.d(TAG, "Ignoring self-published message on topic: $topic")
                             return

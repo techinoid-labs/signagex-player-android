@@ -8,7 +8,14 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.io.DataOutputStream
+import android.content.pm.PackageManager
+import android.util.Base64
+import com.signagex.ai.data.remote.RemoteCrypto
+import com.signagex.ai.data.ShellExecutor
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -31,6 +38,7 @@ object AppUpdater {
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .followSslRedirects(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.MINUTES)
             .build()
@@ -47,24 +55,107 @@ object AppUpdater {
         return 0
     }
 
-    suspend fun checkAndInstall(context: Context): Unit = withContext(Dispatchers.IO) {
-        if (PlayerConfig.current.apply_app_updates != true) return@withContext
+    private val busy = AtomicBoolean(false)
+    private fun prefs(context: Context) = context.getSharedPreferences("direct_ota", Context.MODE_PRIVATE)
+
+    fun report(context: Context, code: String, rooted: Boolean, identity: RemoteCrypto): JSONObject {
+        val state = prefs(context)
+        val version = BuildConfig.VERSION_NAME
+        val phase = if (state.getString("target", "") == version) "updated" else state.getString("phase", "")
+        val data = JSONObject().put("protocol", "android_ota_v1").put("version", version).put("player", code)
+            .put("supported", rooted && BuildConfig.REMOTE_VIEW_PUBLIC_KEY.isNotBlank())
+            .put("job", state.getString("job", "")).put("phase", phase).toString()
+        return JSONObject().put("data", data).put("signature", identity.sign(data)).put("key", identity.publicKey())
+    }
+
+    fun receive(context: Context, envelope: JSONObject, code: String, identity: RemoteCrypto, notify: () -> Unit) {
+        if (!busy.compareAndSet(false, true)) return
+        var accepted = false
+        val state = prefs(context)
         try {
-            val latest = fetchLatest() ?: return@withContext
-            val version = latest.optString("version")
-            if (version.isBlank() || compareVersions(version, BuildConfig.VERSION_NAME) <= 0) {
-                Log.d(TAG, "up to date (${BuildConfig.VERSION_NAME}, latest $version)")
-                return@withContext
+            val data = envelope.getString("data")
+            require(data.length <= 8192)
+            val verifier = Signature.getInstance("SHA256withRSA")
+            verifier.initVerify(KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.decode(BuildConfig.REMOTE_VIEW_PUBLIC_KEY, Base64.DEFAULT))))
+            verifier.update(data.toByteArray(Charsets.UTF_8))
+            require(verifier.verify(Base64.decode(envelope.getString("signature"), Base64.DEFAULT)))
+            val release = JSONObject(data)
+            val issued = release.getLong("issued")
+            require(release.getString("protocol") == "android_ota_v1" && release.getString("player") == code)
+            require(release.getString("key") == identity.publicKey())
+            require(issued in (System.currentTimeMillis() - 60000)..(System.currentTimeMillis() + 5000))
+            require(issued > state.getLong("issued", 0))
+            val version = release.getString("version")
+            require(compareVersions(version, BuildConfig.VERSION_NAME) > 0 && hasRoot())
+            check(state.edit().putLong("issued", issued).putString("job", release.getString("job"))
+                .putString("target", version).putString("phase", "downloading").commit())
+            accepted = true
+            notify()
+            applyRelease(context, release) {
+                check(state.edit().putString("phase", "installing").commit())
+                notify()
             }
-            if (!hasRoot()) {
-                Log.i(TAG, "update $version available, but silent install needs root")
-                return@withContext
-            }
-            val apk = download(context, latest.optString("downloadUrl"), latest.optString("sha256")) ?: return@withContext
-            Log.i(TAG, "installing $version over ${BuildConfig.VERSION_NAME}")
-            install(context, apk)
         } catch (e: Exception) {
-            Log.w(TAG, "update check failed: ${e.message}")
+            if (accepted) {
+                state.edit().putString("phase", "failed").commit()
+                notify()
+            }
+            Log.w(TAG, "OTA command rejected or failed: ${e.javaClass.simpleName}")
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    suspend fun checkAndInstall(context: Context): Unit = withContext(Dispatchers.IO) {
+        if (PlayerConfig.current.apply_app_updates != true || !busy.compareAndSet(false, true)) return@withContext
+        try {
+            val release = fetchLatest() ?: return@withContext
+            if (compareVersions(release.getString("version"), BuildConfig.VERSION_NAME) > 0 && hasRoot()) applyRelease(context, release)
+        } catch (e: Exception) {
+            Log.w(TAG, "Automatic update failed: ${e.javaClass.simpleName}")
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyRelease(context: Context, release: JSONObject, onVerified: () -> Unit = {}) {
+        val url = release.getString("downloadUrl")
+        val digest = release.getString("sha256")
+        require(url.startsWith("https://") && digest.matches(Regex("[a-fA-F0-9]{64}")))
+        val apk = File(context.cacheDir, "direct-ota.apk")
+        try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                check(response.isSuccessful)
+                val body = checkNotNull(response.body)
+                val limit = 256L * 1024 * 1024
+                require(body.contentLength() <= limit)
+                body.byteStream().use { input -> apk.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= limit)
+                        output.write(buffer, 0, count)
+                    }
+                } }
+            }
+            require(digest.equals(sha256Of(apk), true))
+            val pm = context.packageManager
+            val candidate = requireNotNull(pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNATURES))
+            val current = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            require(candidate.packageName == current.packageName && candidate.versionCode > current.versionCode)
+            require(candidate.versionName == release.getString("version"))
+            val signers = current.signatures.orEmpty().toSet()
+            require(signers.isNotEmpty() && signers == candidate.signatures.orEmpty().toSet())
+            onVerified()
+            // pm on older Rockchip firmware reads APKs from a shell-accessible directory.
+            val stage = "/data/local/tmp/signagex-${java.util.UUID.randomUUID()}"
+            check(ShellExecutor.run("umask 077; mkdir '$stage' && (cp '${apk.path}' '$stage/update.apk' && chmod 755 '$stage' && chmod 644 '$stage/update.apk' && pm install -r '$stage/update.apk'); result=\$?; rm -f '$stage/update.apk'; rmdir '$stage'; exit \$result"))
+        } finally {
+            apk.delete()
         }
     }
 
@@ -80,22 +171,6 @@ object AppUpdater {
         }
     }
 
-    private fun download(context: Context, url: String, sha256: String): File? {
-        if (!url.startsWith("http")) return null
-        val target = File(context.cacheDir, "update.apk")
-        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) return null
-            response.body?.byteStream()?.use { input -> target.outputStream().use { input.copyTo(it) } }
-                ?: return null
-        }
-        if (sha256.isNotBlank() && !sha256.equals(sha256Of(target), ignoreCase = true)) {
-            Log.e(TAG, "downloaded APK does not match the published sha256 — not installing")
-            target.delete()
-            return null
-        }
-        return target
-    }
-
     private fun sha256Of(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -109,19 +184,5 @@ object AppUpdater {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun hasRoot(): Boolean = com.signagex.ai.data.ShellExecutor.run("id")
-
-    private fun install(context: Context, apk: File) {
-        // pm cannot read app-private storage, so the file is staged in /data/local/tmp.
-        val staged = "/data/local/tmp/signagex-update.apk"
-        val process = Runtime.getRuntime().exec("su")
-        DataOutputStream(process.outputStream).use { shell ->
-            shell.writeBytes("cp '${apk.absolutePath}' $staged && chmod 644 $staged\n")
-            shell.writeBytes("pm install -r $staged\n")
-            shell.writeBytes("rm -f $staged\n")
-            shell.writeBytes("exit\n")
-            shell.flush()
-        }
-        process.waitFor()
-    }
+    private fun hasRoot() = ShellExecutor.run("test \"$(id -u)\" = 0")
 }

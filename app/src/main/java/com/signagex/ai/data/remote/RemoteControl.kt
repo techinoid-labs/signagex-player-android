@@ -17,7 +17,7 @@ import java.util.UUID
 
 /** Bounded v2 session. Unsigned legacy input never enters this dispatcher. */
 class RemoteControl(private val context: Context, private val mqtt: MqttClientHelper,
-    private val code: () -> String?, private val capture: (Boolean, Boolean) -> Unit) {
+    private val crypto: RemoteCrypto, private val code: () -> String?, private val capture: (Boolean, Boolean) -> Unit) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error -> android.util.Log.w("RemoteControl", "Remote operation failed: ${error.javaClass.simpleName}") })
     private val queue = Channel<JSONObject>(8)
     private val leases = Channel<JSONObject>(8)
@@ -47,7 +47,6 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
     private var appRx = -1L
     private var appTxRate = -1L
     private var appRxRate = -1L
-    private val crypto = RemoteCrypto(context)
     private var frameKey: ByteArray? = null
     private val boot = UUID.randomUUID().toString()
     init {

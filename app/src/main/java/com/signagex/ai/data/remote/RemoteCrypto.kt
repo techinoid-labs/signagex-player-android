@@ -33,6 +33,11 @@ class RemoteCrypto(context: Context) {
         }
         result
     }
+    fun sign(data: String): String = java.security.Signature.getInstance("SHA256withRSA").run {
+        initSign(pair.private)
+        update(data.toByteArray(Charsets.UTF_8))
+        b64(sign())
+    }
     fun publicKey(): String = b64(pair.public.encoded)
     fun unwrap(wrapped: String): ByteArray {
         val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding")
