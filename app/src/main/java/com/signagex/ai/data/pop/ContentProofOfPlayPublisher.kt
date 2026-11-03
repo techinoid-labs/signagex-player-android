@@ -1,36 +1,58 @@
 package com.signagex.ai.data.pop
 
+import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.signagex.ai.adslot.model.MEDIA_TYPE_AD_SLOT
 import com.signagex.ai.data.mqtt.MqttClientHelper
+import com.signagex.ai.data.repository.Repository
 import com.signagex.ai.data.repository.SharedPrefsHelper
+import com.signagex.ai.utils.Utils
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Publishes content proof-of-play reports via MQTT.
+ * Content proof of play (docs/PLAYER_PROOF_OF_PLAY_CONTRACT.md + PLAYER_PROOF_OF_PLAY_V2.md).
+ *
+ * Plays are counted into a persistent queue ([ContentPopQueue]: one entry per content + UTC day
+ * + status + reason) and delivered every [PUBLISH_INTERVAL_MS]:
+ *  - **REST first** (`POST player/content-proof-of-play`). An entry leaves the queue only on a
+ *    201 (or a permanent per-entry error / a 400 that retrying cannot fix).
+ *  - On 5xx / network errors the batch stays queued, the next attempt backs off (30 s … 15 min),
+ *    and the batch is also published over **MQTT as a fallback**. The CMS de-duplicates by
+ *    `client_event_id`, so an entry that later also lands over REST is not counted twice.
+ *    MQTT-only entries are dropped after 24 h.
+ *  - Signed with the screen's key when it has one ([PopKeyStore]), unsigned v1 otherwise.
  *
  * Excludes ad-slot media — ad-slot PoP is handled by
  * [com.signagex.ai.adslot.pop.ProofOfPlayRepository] via HTTP API.
- *
- * Reports are published to the player's MQTT topic with
- * action = "content_proof_of_play".
  */
 @Singleton
 class ContentProofOfPlayPublisher @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val mqttClientHelper: MqttClientHelper,
     private val sharedPrefsHelper: SharedPrefsHelper,
+    private val popKeyStore: PopKeyStore,
 ) {
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Guards [queue] and its persisted copy. Never held across network calls. */
     private val lock = Any()
+    private var queue: ContentPopQueue? = null
+
+    /** Consecutive REST failures; drives the backoff. Only touched by the publisher loop. */
+    private var consecutiveFailures = 0
 
     init {
         startPeriodicPublisher()
@@ -67,7 +89,7 @@ class ContentProofOfPlayPublisher @Inject constructor(
      * Resets play counts. Kept for signature compatibility.
      */
     fun resetPlayCounts() {
-        // No-op: SharedPreferences handles accumulation dynamically per content_id
+        // No-op: the queue accumulates per content + UTC day + status + reason.
     }
 
     private fun isAdSlot(tracker: ContentPlayTracker): Boolean {
@@ -75,121 +97,265 @@ class ContentProofOfPlayPublisher @Inject constructor(
     }
 
     private fun recordPlay(tracker: ContentPlayTracker, status: String) {
-        val contentId = tracker.mediaItem.item_id ?: tracker.mediaItem.id
-        val itemId = tracker.mediaItem.item_id
+        // Contract §2: only media items carrying an `item_id` are library content. Anything else
+        // (web apps, compositions, text) would come back as "Content not found".
+        val contentId = tracker.mediaItem.item_id?.takeIf { it.isNotBlank() }
+        if (contentId == null) {
+            Log.d(TAG, "No item_id on ${tracker.mediaItem.id} (${tracker.mediaItem.mediaType}) — not reported")
+            return
+        }
         val elapsed = tracker.getElapsedSeconds()
+        val play = PlayRecord(
+            contentId = contentId,
+            playedAtMs = tracker.startTimeMs,
+            playbackSeconds = elapsed,
+            status = status,
+            playbackReason = tracker.playbackReason,
+            userTouched = tracker.wasTouched(),
+            campaignId = tracker.campaignId?.takeIf { it.isNotBlank() },
+            zoneId = tracker.zoneId,
+            zoneName = tracker.zoneName,
+        )
 
         synchronized(lock) {
-            val pending = getPendingReports().toMutableList()
-            val existingIndex = pending.indexOfFirst { it.contentId == contentId && it.status == status }
-
-            if (existingIndex != -1) {
-                val existing = pending[existingIndex]
-                pending[existingIndex] = existing.copy(
-                    playCount = existing.playCount + 1,
-                    durationSeconds = existing.durationSeconds + elapsed,
-                    playbackTime = existing.playbackTime + elapsed
-                )
-            } else {
-                pending.add(
-                    ContentPlayReport(
-                        contentId = contentId,
-                        itemId = itemId,
-                        playCount = 1,
-                        playedAt = tracker.getPlayedAtIso(),
-                        durationSeconds = elapsed,
-                        playbackTime = elapsed,
-                        status = status,
-                        playbackReason = tracker.playbackReason,
-                        clientEventId = UUID.randomUUID().toString(),
-                    )
-                )
-            }
-            savePendingReports(pending)
+            val q = queueLocked()
+            q.record(play) { UUID.randomUUID().toString() }
+            persistLocked(q)
         }
-        Log.d(TAG, "Recorded play locally: content_id=$contentId, status=$status, elapsed=${elapsed}s")
+        Log.d(
+            TAG,
+            "Recorded play locally: content_id=$contentId, status=$status, " +
+                "reason=${play.playbackReason}, touched=${play.userTouched}, elapsed=${elapsed}s",
+        )
     }
 
-    private fun getPendingReports(): List<ContentPlayReport> = synchronized(lock) {
-        val json = sharedPrefsHelper.getString(PREF_PENDING_REPORTS)
+    // ---- persistence ---------------------------------------------------------------------
+
+    private fun queueLocked(): ContentPopQueue {
+        queue?.let { return it }
+        val loaded = ContentPopQueue(loadPersisted() + migrateLegacy())
+        queue = loaded
+        return loaded
+    }
+
+    private fun loadPersisted(): List<PendingContentPlay> {
+        val json = sharedPrefsHelper.getString(PREF_QUEUE)
         if (json.isNullOrBlank()) return emptyList()
         return try {
-            gson.fromJson(json, Array<ContentPlayReport>::class.java).toList()
+            gson.fromJson(json, Array<PendingContentPlay>::class.java)
+                ?.filter { isUsable(it) }
+                .orEmpty()
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing pending reports", e)
             emptyList()
         }
     }
 
-    private fun savePendingReports(reports: List<ContentPlayReport>) = synchronized(lock) {
-        val json = gson.toJson(reports.toTypedArray())
-        sharedPrefsHelper.putString(PREF_PENDING_REPORTS, json)
+    /** Gson ignores Kotlin nullability, so a damaged row can hold nulls in non-null fields. */
+    @Suppress("SENSELESS_COMPARISON")
+    private fun isUsable(e: PendingContentPlay): Boolean =
+        e.contentId != null && e.clientEventId != null && e.utcDay != null &&
+            e.status != null && e.playbackReason != null
+
+    /**
+     * The queue of earlier builds (`pop.pending.reports`). Those entries were merged across days
+     * and may already have reached the CMS, so they keep their id and are sealed as they are.
+     */
+    private fun migrateLegacy(): List<PendingContentPlay> {
+        val json = sharedPrefsHelper.getString(PREF_LEGACY_REPORTS)
+        if (json.isNullOrBlank()) return emptyList()
+        val migrated = try {
+            gson.fromJson(json, Array<LegacyReport>::class.java).orEmpty().mapNotNull { old ->
+                val contentId = old.contentId ?: return@mapNotNull null
+                val id = old.clientEventId ?: return@mapNotNull null
+                val playedAt = ContentPopQueue.parseIsoUtc(old.playedAt) ?: System.currentTimeMillis()
+                PendingContentPlay(
+                    contentId = contentId,
+                    utcDay = ContentPopQueue.utcDay(playedAt),
+                    status = old.status ?: ContentPlayReport.STATUS_COMPLETED,
+                    playbackReason = ContentPlayReport.normalizeReason(old.playbackReason),
+                    playCount = (old.playCount ?: 1).coerceAtLeast(1),
+                    playbackTime = (old.playbackTime ?: 0).coerceAtLeast(0),
+                    lastPlayedAtMs = playedAt,
+                    clientEventId = id,
+                    sealed = true,
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error migrating legacy pending reports", e)
+            emptyList()
+        }
+        sharedPrefsHelper.putString(PREF_LEGACY_REPORTS, "")
+        if (migrated.isNotEmpty()) Log.i(TAG, "Migrated ${migrated.size} legacy PoP entries")
+        return migrated
     }
+
+    private fun persistLocked(q: ContentPopQueue) {
+        sharedPrefsHelper.putString(PREF_QUEUE, gson.toJson(q.snapshot().toTypedArray()))
+    }
+
+    private inline fun <T> withQueue(block: (ContentPopQueue) -> T): T = synchronized(lock) {
+        val q = queueLocked()
+        val result = block(q)
+        persistLocked(q)
+        result
+    }
+
+    // ---- delivery ------------------------------------------------------------------------
 
     private fun startPeriodicPublisher() {
         scope.launch {
+            var nextDelay = PUBLISH_INTERVAL_MS
             while (true) {
-                delay(PUBLISH_INTERVAL_MS)
-                try {
+                delay(nextDelay)
+                nextDelay = try {
                     publishPendingReports()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in periodic publisher loop", e)
+                    PUBLISH_INTERVAL_MS
                 }
             }
         }
     }
 
-    private fun publishPendingReports() {
-        val topic = sharedPrefsHelper.getString(SharedPrefsHelper.PREF_DEVICE_CODE)
-        if (topic.isNullOrBlank()) {
+    /** One delivery round. Returns how long to wait before the next one. */
+    private suspend fun publishPendingReports(): Long {
+        val playerCode = sharedPrefsHelper.getString(SharedPrefsHelper.PREF_DEVICE_CODE)
+        if (playerCode.isNullOrBlank()) {
             Log.w(TAG, "Cannot publish content PoP: player_code missing")
-            return
+            return PUBLISH_INTERVAL_MS
         }
 
-        if (!mqttClientHelper.isConnected()) {
-            Log.d(TAG, "MQTT not connected. Skipping periodic publish.")
-            return
+        val pruned = withQueue { it.prune(System.currentTimeMillis()) }
+        if (pruned > 0) Log.i(TAG, "Dropped $pruned PoP entries (MQTT-only for 24h or older than 30 days)")
+        if (synchronized(lock) { queueLocked().isEmpty() }) {
+            consecutiveFailures = 0
+            return PUBLISH_INTERVAL_MS
         }
 
-        val pending = getPendingReports()
-        if (pending.isEmpty()) return
+        // Offline: nothing can go anywhere. Not attempting also leaves open entries unsealed,
+        // so a long outage keeps one entry per content + day instead of one per attempt.
+        if (!Utils.isInternetAvailable(context)) {
+            Log.d(TAG, "No network — PoP stays queued")
+            return PUBLISH_INTERVAL_MS
+        }
 
-        Log.d(TAG, "Periodic publish: sending ${pending.size} pending reports")
-        val payload = buildPayload(pending)
-        Log.d(TAG, "publishPendingReports payload $payload")
+        repeat(MAX_BATCHES_PER_ROUND) { round ->
+            if (round > 0) delay(BATCH_GAP_MS) // CMS rate limit: 3 requests/s per IP
+            val batch = withQueue { it.takeBatch(MAX_BATCH_SIZE) }
+            if (batch.isEmpty()) return PUBLISH_INTERVAL_MS
 
-        mqttClientHelper.publish(topic, payload,
+            val key = popKeyStore.ensureKey(playerCode)
+            val reports = batch.map { it.toReport() }
+            val ids = batch.map { it.clientEventId }
+            val outcome = postRest(playerCode, reports, key, ids)
+
+            when (outcome) {
+                is PopRestOutcome.Processed -> {
+                    consecutiveFailures = 0
+                    withQueue { it.remove(outcome.doneIds) }
+                    Log.i(
+                        TAG,
+                        "PoP REST: ${outcome.doneIds.size} entries confirmed, " +
+                            "${outcome.retryIds.size} kept for retry (signed=${key != null})",
+                    )
+                    if (outcome.retryIds.isNotEmpty()) return PUBLISH_INTERVAL_MS
+                }
+
+                PopRestOutcome.Drop -> {
+                    consecutiveFailures = 0
+                    withQueue { it.remove(ids.toSet()) }
+                    Log.e(TAG, "PoP REST rejected the batch (400) — dropped ${ids.size} entries")
+                }
+
+                PopRestOutcome.Unauthorized -> {
+                    consecutiveFailures++
+                    popKeyStore.onUnauthorized()
+                    val wait = PopDeliveryPolicy.backoffMs(consecutiveFailures)
+                    Log.w(TAG, "PoP REST 401 (signed=${key != null}) — kept ${ids.size} entries, retry in ${wait / 1000}s")
+                    return wait
+                }
+
+                PopRestOutcome.Retry -> {
+                    consecutiveFailures++
+                    publishMqttFallback(playerCode, batch, key)
+                    val wait = PopDeliveryPolicy.backoffMs(consecutiveFailures)
+                    Log.w(TAG, "PoP REST unavailable — kept ${ids.size} entries, retry in ${wait / 1000}s")
+                    return wait
+                }
+            }
+        }
+        return PUBLISH_INTERVAL_MS
+    }
+
+    private fun postRest(
+        playerCode: String,
+        reports: List<ContentPlayReport>,
+        key: String?,
+        ids: List<String>,
+    ): PopRestOutcome {
+        val body = PopEnvelope.restBody(playerCode, reports, key, nowSeconds())
+        return try {
+            val response = Repository.apiService
+                .reportContentProofOfPlay(body.toRequestBody(JSON))
+                .execute()
+            val text = if (response.isSuccessful) response.body()?.string() else response.errorBody()?.string()
+            if (!response.isSuccessful) {
+                Log.w(TAG, "PoP REST HTTP ${response.code()}: ${text?.take(300)}")
+            }
+            PopDeliveryPolicy.classify(response.code(), text, ids)
+        } catch (e: Exception) {
+            Log.w(TAG, "PoP REST error: ${e.message}")
+            PopRestOutcome.Retry
+        }
+    }
+
+    /**
+     * Fallback only. QoS 1, **retain = false**: a retained PoP message would replace the CMS's
+     * retained playback message on this topic (contract §1.6). Entries stay queued for REST.
+     */
+    private fun publishMqttFallback(playerCode: String, batch: List<PendingContentPlay>, key: String?) {
+        if (!mqttClientHelper.isConnected()) return
+        val due = synchronized(lock) { queueLocked().dueForMqtt(batch, System.currentTimeMillis()) }
+        if (due.isEmpty()) return
+        val payload = PopEnvelope.mqttMessage(playerCode, due.map { it.toReport() }, key, nowSeconds())
+        val ids = due.mapTo(HashSet()) { it.clientEventId }
+        mqttClientHelper.publish(
+            playerCode, payload,
             onSuccess = {
                 scope.launch {
-                    val sentIds = pending.map { it.clientEventId }.toSet()
-                    updatePendingAfterSuccess(sentIds)
-                    Log.i(TAG, "Successfully published ${pending.size} PoP reports")
+                    withQueue { it.markMqttSent(ids, System.currentTimeMillis()) }
+                    Log.i(TAG, "PoP MQTT fallback published ${ids.size} entries (kept for REST)")
                 }
             },
             onFailed = {
-                Log.e(TAG, "Failed to publish PoP reports via MQTT. Retaining in pending queue.")
-            }
+                Log.e(TAG, "PoP MQTT fallback publish failed; entries stay queued")
+            },
+            retained = false,
         )
     }
 
-    private fun updatePendingAfterSuccess(sentIds: Set<String>) = synchronized(lock) {
-        val current = getPendingReports().toMutableList()
-        current.removeAll { it.clientEventId in sentIds }
-        savePendingReports(current)
-    }
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 
-    private fun buildPayload(reports: List<ContentPlayReport>): String {
-        val envelope = mapOf(
-            "action" to "content_proof_of_play",
-            "sender" to "android",
-            "contents" to reports,
-        )
-        return gson.toJson(envelope)
-    }
+    /** Shape of the queue written by builds before PoP v2. */
+    private data class LegacyReport(
+        @SerializedName("content_id") val contentId: String?,
+        @SerializedName("play_count") val playCount: Int?,
+        @SerializedName("played_at") val playedAt: String?,
+        @SerializedName("playback_time") val playbackTime: Int?,
+        @SerializedName("status") val status: String?,
+        @SerializedName("playback_reason") val playbackReason: String?,
+        @SerializedName("client_event_id") val clientEventId: String?,
+    )
 
     companion object {
         private const val TAG = "ContentPoP"
-        private const val PREF_PENDING_REPORTS = "pop.pending.reports"
+        private const val PREF_QUEUE = "pop.pending.v2"
+        private const val PREF_LEGACY_REPORTS = "pop.pending.reports"
         private const val PUBLISH_INTERVAL_MS = 120000L // 2 minutes
+        private const val MAX_BATCH_SIZE = 200
+        private const val MAX_BATCHES_PER_ROUND = 10
+        private const val BATCH_GAP_MS = 500L
+        private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }

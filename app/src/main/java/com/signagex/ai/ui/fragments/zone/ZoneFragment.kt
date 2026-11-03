@@ -19,6 +19,7 @@ import com.signagex.ai.adslot.playback.AdSlotPlayDecision
 import com.signagex.ai.adslot.playback.AdSlotPlaybackCoordinator
 import com.signagex.ai.adslot.playback.ResolvedAdPlay
 import com.signagex.ai.adslot.pop.ProofOfPlayRepository
+import com.signagex.ai.data.pop.ContentPlayReport
 import com.signagex.ai.data.pop.ContentPlayTracker
 import com.signagex.ai.data.pop.ContentProofOfPlayPublisher
 import com.signagex.ai.data.restriction.RestrictionEngine
@@ -63,6 +64,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private var stopRequestJob: Job? = null
     private lateinit var mParentCampaign: CampaignZone
     private var layoutCampaignId: String? = null
+
+    /** Why this layout is on screen (scheduled, interactivity, on_demand…); goes into PoP. */
+    private var playbackReason: String = ContentPlayReport.REASON_SCHEDULED
     private var pendingAdPlay: ResolvedAdPlay? = null
     private var pendingContentTracker: ContentPlayTracker? = null
     private var mCampaignResolution: Resolution = Resolution(1280, 720)
@@ -81,6 +85,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         layoutCampaignId = requireArguments().getString(ARG_CAMPAIGN_ID)
+        playbackReason = requireArguments().getString(ARG_PLAYBACK_REASON)
+            ?: ContentPlayReport.REASON_SCHEDULED
         mCampaignResolution =
             requireArguments().getSerializable(ARG_CAMPAIGN_RESOLUTION) as? Resolution
                 ?: Resolution(1280, 720)
@@ -205,7 +211,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
                 is AdSlotPlayDecision.NotAdSlot -> {
                     // Start tracking this content play for proof-of-play
-                    pendingContentTracker = ContentPlayTracker(mediaItem)
+                    pendingContentTracker = newContentTracker(mediaItem, parentCampaign)
                     if (!loadFragment(mediaItem)) {
                         pendingContentTracker = null
                         skippedCount++
@@ -233,6 +239,22 @@ class ZoneFragment : Fragment(), IPlaylistController {
             delay(EMPTY_ZONE_RETRY_MS)
             withContext(Dispatchers.Main) { playNextMedia(parentCampaign) }
         }
+    }
+
+    /**
+     * Starts PoP tracking for [mediaItem] in [zone]. The campaign id is left out for
+     * interactivity / on-demand content: there it is the interactivity's id, not a campaign's.
+     */
+    private fun newContentTracker(mediaItem: MediaItem, zone: CampaignZone): ContentPlayTracker {
+        val scheduled = playbackReason == ContentPlayReport.REASON_SCHEDULED
+        return ContentPlayTracker(
+            mediaItem = mediaItem,
+            playbackReason = playbackReason,
+            campaignId = if (scheduled) layoutCampaignId?.takeIf { it.isNotBlank() } else null,
+            zoneId = zone.id,
+            // The payload zones carry no name; same label the ad-slot PoP uses.
+            zoneName = "Zone ${zone.id}",
+        )
     }
 
     /**
@@ -275,9 +297,15 @@ class ZoneFragment : Fragment(), IPlaylistController {
             while (true) {
                 delay(CONTENT_POP_HEARTBEAT_MS)
                 withContext(Dispatchers.Main) {
-                    val mediaItem = pendingContentTracker?.mediaItem ?: return@withContext
+                    val previous = pendingContentTracker ?: return@withContext
                     finalizeContentPlay()
-                    pendingContentTracker = ContentPlayTracker(mediaItem)
+                    pendingContentTracker = ContentPlayTracker(
+                        mediaItem = previous.mediaItem,
+                        playbackReason = previous.playbackReason,
+                        campaignId = previous.campaignId,
+                        zoneId = previous.zoneId,
+                        zoneName = previous.zoneName,
+                    )
                 }
             }
         }
@@ -431,8 +459,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
      * [mainFrameLayout] — the activity's supportFragmentManager cannot see them.
      */
     private fun loadNestedZoneFragment(zone: CampaignZone, containerId: Int) {
-        val fragment =
-            ZoneFragment.newInstance(zone, layoutCampaignId.orEmpty(), mCampaignResolution)
+        val fragment = ZoneFragment.newInstance(
+            zone, layoutCampaignId.orEmpty(), mCampaignResolution, playbackReason,
+        )
         childFragmentManager.beginTransaction()
             .replace(containerId, fragment)
             .commitAllowingStateLoss()
@@ -468,6 +497,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_MESSAGE = "message"
         private const val ARG_CAMPAIGN_ID = "campaign_id"
         private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
+        private const val ARG_PLAYBACK_REASON = "playback_reason"
         private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
 
         /** SGX-041: gap between two MediaCodec allocations, so they never land together. */
@@ -481,12 +511,14 @@ class ZoneFragment : Fragment(), IPlaylistController {
             campaignZone: CampaignZone,
             campaignId: String,
             campaignResolution: Resolution? = null,
+            playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
         ): ZoneFragment {
             val fragment = ZoneFragment()
             val args = Bundle()
             args.putSerializable(ARG_MESSAGE, campaignZone)
             args.putString(ARG_CAMPAIGN_ID, campaignId)
             campaignResolution?.let { args.putSerializable(ARG_CAMPAIGN_RESOLUTION, it) }
+            args.putString(ARG_PLAYBACK_REASON, playbackReason)
             fragment.arguments = args
             return fragment
         }

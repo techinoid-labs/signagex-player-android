@@ -123,6 +123,8 @@ class PlayerViewModel @Inject constructor(
         data class DisplayMedia(
             val campaign: com.signagex.ai.domain.model.campaign.Campaign,
             val playbackType: String,
+            /** Proof-of-play `playback_reason` for everything this layout plays. */
+            val playbackReason: String = com.signagex.ai.data.pop.ContentPlayReport.REASON_SCHEDULED,
         ) : UIManager()
 
         /** Outside the working schedule (Player Configuration → Schedule). */
@@ -853,17 +855,17 @@ class PlayerViewModel @Inject constructor(
         // "Play" / "Enqueue" / "Stop", so nothing ever matched and every activation fell through
         // to the unknown branch.
         when (trigger.triggerType?.trim()?.lowercase()) {
-            TRIGGER_PLAY -> playInteractivity(item, trigger)
+            TRIGGER_PLAY -> playInteractivity(item, trigger, source)
             TRIGGER_STOP -> stopInteractivity(item)
             // `enqueue` waits for a content boundary even when the screen is free;
             // `enqueue_and_play` takes the screen straight away if nothing else holds it.
-            TRIGGER_ENQUEUE -> enqueueInteractivity(item, playIfIdle = false)
-            TRIGGER_ENQUEUE_AND_PLAY -> enqueueInteractivity(item, playIfIdle = true)
+            TRIGGER_ENQUEUE -> enqueueInteractivity(item, playIfIdle = false, source = source)
+            TRIGGER_ENQUEUE_AND_PLAY -> enqueueInteractivity(item, playIfIdle = true, source = source)
             else -> Log.w(TAG, "unknown trigger_type '${trigger.triggerType}' on '${item.name}'")
         }
     }
 
-    private fun playInteractivity(item: Interactivity, trigger: Trigger) {
+    private fun playInteractivity(item: Interactivity, trigger: Trigger, source: String) {
         val campaign = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
 
         val missing = DownloadHelper.getDownloadableMedia(listOf(campaign), application)
@@ -883,7 +885,16 @@ class PlayerViewModel @Inject constructor(
 
         playingInteractivityId = item.id
         _uiManager.postValue(
-            UIManager.DisplayMedia(campaign, InteractivityCampaignMapper.PLAYBACK_TYPE)
+            UIManager.DisplayMedia(
+                campaign,
+                InteractivityCampaignMapper.PLAYBACK_TYPE,
+                // CMS "Run now" is on_demand; touch, key and queued activations are interactivity.
+                playbackReason = if (source == SOURCE_ON_DEMAND) {
+                    com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND
+                } else {
+                    com.signagex.ai.data.pop.ContentPlayReport.REASON_INTERACTIVITY
+                },
+            )
         )
 
         val seconds = InteractivityCampaignMapper.displayDurationSeconds(campaign.zones, trigger)
@@ -917,9 +928,9 @@ class PlayerViewModel @Inject constructor(
         resumeNormalPlayback()
     }
 
-    private fun enqueueInteractivity(item: Interactivity, playIfIdle: Boolean) {
+    private fun enqueueInteractivity(item: Interactivity, playIfIdle: Boolean, source: String) {
         if (playIfIdle && playingInteractivityId == null) {
-            interactivityStore.primaryTrigger(item)?.let { playInteractivity(item, it) }
+            interactivityStore.primaryTrigger(item)?.let { playInteractivity(item, it, source) }
             return
         }
         interactivityQueue.add(item.id)

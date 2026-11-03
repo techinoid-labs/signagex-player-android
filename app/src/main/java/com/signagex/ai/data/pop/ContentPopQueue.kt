@@ -1,0 +1,217 @@
+package com.signagex.ai.data.pop
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** One finished play, before it is added to the queue. */
+data class PlayRecord(
+    val contentId: String,
+    /** Wall-clock ms of the play (its start). Decides the UTC day. */
+    val playedAtMs: Long,
+    val playbackSeconds: Int,
+    val status: String,
+    val playbackReason: String,
+    val userTouched: Boolean = false,
+    val campaignId: String? = null,
+    val zoneId: Int? = null,
+    val zoneName: String? = null,
+)
+
+/**
+ * A queued entry: the wire fields plus delivery bookkeeping. Persisted as JSON, so every field
+ * added later must tolerate being absent (Gson leaves it at null/false/0).
+ */
+data class PendingContentPlay(
+    val contentId: String,
+    /** `yyyy-MM-dd` (UTC) of the plays in this entry. */
+    val utcDay: String,
+    val status: String,
+    val playbackReason: String,
+    val playCount: Int,
+    val playbackTime: Int,
+    /** The LAST play in the entry; sent as `played_at`. */
+    val lastPlayedAtMs: Long,
+    /** Stable for the entry's whole life, including every retry. */
+    val clientEventId: String,
+    val userTouched: Boolean = false,
+    val campaignId: String? = null,
+    val zoneId: Int? = null,
+    val zoneName: String? = null,
+    /**
+     * True once the entry was offered to the CMS over any channel. A sealed entry never takes
+     * more plays: the CMS may already hold it under this `client_event_id`, and would skip a
+     * bigger version as a duplicate (contract §6). New plays open a new entry instead.
+     */
+    val sealed: Boolean = false,
+    /** First successful MQTT fallback publish; the 24 h MQTT-only clock starts here. */
+    val firstMqttAtMs: Long? = null,
+    val lastMqttAtMs: Long? = null,
+) {
+    fun toReport(): ContentPlayReport = ContentPlayReport(
+        contentId = contentId,
+        playCount = playCount,
+        playedAt = ContentPopQueue.isoUtc(lastPlayedAtMs),
+        playbackTime = playbackTime,
+        status = status,
+        playbackReason = playbackReason,
+        clientEventId = clientEventId,
+        userTouched = if (userTouched) true else null,
+        campaignId = campaignId,
+        zoneId = zoneId,
+        zoneName = zoneName,
+    )
+}
+
+/**
+ * The proof-of-play queue logic, free of Android so it can be unit tested. NOT thread safe:
+ * [ContentProofOfPlayPublisher] guards every call with its lock.
+ *
+ * Bucketing (contract v2 §1.2): one open entry per content + UTC day + status + reason. Plays
+ * from different UTC days are never merged, and `played_at` is the last play of the entry.
+ */
+class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
+    private val items: MutableList<PendingContentPlay> = initial.toMutableList()
+
+    val size: Int get() = items.size
+    fun isEmpty(): Boolean = items.isEmpty()
+    fun snapshot(): List<PendingContentPlay> = items.toList()
+
+    fun record(play: PlayRecord, newId: () -> String) {
+        val day = utcDay(play.playedAtMs)
+        val reason = ContentPlayReport.normalizeReason(play.playbackReason)
+        val seconds = play.playbackSeconds.coerceAtLeast(0)
+        val index = items.indexOfFirst {
+            !it.sealed && it.contentId == play.contentId && it.utcDay == day &&
+                it.status == play.status && it.playbackReason == reason &&
+                it.playCount < MAX_PLAY_COUNT
+        }
+        if (index >= 0) {
+            val e = items[index]
+            items[index] = e.copy(
+                playCount = e.playCount + 1,
+                playbackTime = e.playbackTime + seconds,
+                lastPlayedAtMs = maxOf(e.lastPlayedAtMs, play.playedAtMs),
+                userTouched = e.userTouched || play.userTouched,
+                // Diagnostics fields describe the most recent play (contract §5).
+                campaignId = play.campaignId ?: e.campaignId,
+                zoneId = play.zoneId ?: e.zoneId,
+                zoneName = play.zoneName ?: e.zoneName,
+            )
+        } else {
+            items.add(
+                PendingContentPlay(
+                    contentId = play.contentId,
+                    utcDay = day,
+                    status = play.status,
+                    playbackReason = reason,
+                    playCount = 1,
+                    playbackTime = seconds,
+                    lastPlayedAtMs = play.playedAtMs,
+                    clientEventId = newId(),
+                    userTouched = play.userTouched,
+                    campaignId = play.campaignId,
+                    zoneId = play.zoneId,
+                    zoneName = play.zoneName,
+                )
+            )
+        }
+        enforceCap()
+    }
+
+    /**
+     * Up to [max] entries, oldest play first. Every returned entry is sealed (in the queue
+     * too), because from here on the CMS may have it.
+     */
+    fun takeBatch(max: Int): List<PendingContentPlay> {
+        val batch = items.sortedBy { it.lastPlayedAtMs }.take(max).map { it.copy(sealed = true) }
+        val ids = batch.mapTo(HashSet()) { it.clientEventId }
+        items.updateEach { if (it.clientEventId in ids) it.copy(sealed = true) else it }
+        return batch
+    }
+
+    fun remove(ids: Set<String>): Int {
+        val before = items.size
+        items.removeAll { it.clientEventId in ids }
+        return before - items.size
+    }
+
+    /** Entries of [batch] whose MQTT fallback copy is missing or old enough to resend. */
+    fun dueForMqtt(batch: List<PendingContentPlay>, nowMs: Long): List<PendingContentPlay> {
+        val current = items.associateBy { it.clientEventId }
+        return batch.mapNotNull { current[it.clientEventId] }.filter {
+            val last = it.lastMqttAtMs
+            last == null || nowMs - last >= MQTT_RESEND_MS
+        }
+    }
+
+    fun markMqttSent(ids: Set<String>, nowMs: Long) {
+        items.updateEach {
+            if (it.clientEventId in ids) {
+                it.copy(sealed = true, firstMqttAtMs = it.firstMqttAtMs ?: nowMs, lastMqttAtMs = nowMs)
+            } else it
+        }
+    }
+
+    /**
+     * Drops entries delivered MQTT-only for 24 h (contract v2 §2) and plays older than 30 days
+     * (contract §8). Returns how many were removed.
+     */
+    fun prune(nowMs: Long): Int {
+        val before = items.size
+        items.removeAll { e ->
+            val mqttAt = e.firstMqttAtMs
+            (mqttAt != null && nowMs - mqttAt >= MQTT_ONLY_RETENTION_MS) ||
+                nowMs - e.lastPlayedAtMs >= MAX_AGE_MS
+        }
+        return before - items.size
+    }
+
+    /** Keeps the persisted queue bounded on a screen that is offline for weeks: oldest go first. */
+    private fun enforceCap() {
+        if (items.size <= MAX_ENTRIES) return
+        items.sortBy { it.lastPlayedAtMs }
+        while (items.size > MAX_ENTRIES) items.removeAt(0)
+    }
+
+    /** `List.replaceAll` is API 24+; this player still runs on API 21. */
+    private inline fun MutableList<PendingContentPlay>.updateEach(
+        transform: (PendingContentPlay) -> PendingContentPlay,
+    ) {
+        for (i in indices) this[i] = transform(this[i])
+    }
+
+    companion object {
+        const val MAX_PLAY_COUNT = 86_400
+        const val MAX_ENTRIES = 5_000
+        const val MQTT_RESEND_MS = 15 * 60_000L
+        const val MQTT_ONLY_RETENTION_MS = 24 * 60 * 60_000L
+        const val MAX_AGE_MS = 30L * 24 * 60 * 60_000L
+
+        // SimpleDateFormat is not thread safe, so each call gets its own instance.
+        private fun utcFormat(pattern: String) = SimpleDateFormat(pattern, Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+
+        fun utcDay(ms: Long): String = utcFormat("yyyy-MM-dd").format(Date(ms))
+
+        fun isoUtc(ms: Long): String = utcFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").format(Date(ms))
+
+        /** Parses `…Z` ISO-8601 (with or without millis); null when it is anything else. */
+        fun parseIsoUtc(value: String?): Long? {
+            val v = value?.trim().orEmpty()
+            if (v.isEmpty()) return null
+            for (pattern in listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")) {
+                try {
+                    val fmt = utcFormat(pattern).apply { isLenient = false }
+                    val pos = java.text.ParsePosition(0)
+                    val date = fmt.parse(v, pos)
+                    if (date != null && pos.index == v.length) return date.time
+                } catch (_: Exception) {
+                }
+            }
+            return null
+        }
+    }
+}

@@ -10,6 +10,9 @@ val remoteViewPublicKey = localProperties.getProperty("remote.view.public.key") 
 val localApiHost: String = localProperties.getProperty("local.api.host") ?: "192.168.100.91"
 val localApiPort: String = localProperties.getProperty("local.api.port") ?: "3001"
 val localMqttPort: String = localProperties.getProperty("local.mqtt.port") ?: "1883"
+// Optional full broker URL for the local flavor (e.g. a shared dev broker like
+// ws://signagexai.com:8083/mqtt) when no broker runs on the developer machine.
+val localMqttUrl: String = localProperties.getProperty("local.mqtt.url") ?: "tcp://$localApiHost:$localMqttPort"
 
 plugins {
     id("com.android.application")
@@ -55,7 +58,7 @@ android {
         create("local") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"http://$localApiHost:$localApiPort/v1/\"")
-            buildConfigField("String", "MQTT_BROKER_URL", "\"tcp://$localApiHost:$localMqttPort\"")
+            buildConfigField("String", "MQTT_BROKER_URL", "\"$localMqttUrl\"")
         }
     }
 

@@ -29,6 +29,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.signagex.ai.R
 import com.signagex.ai.data.PlayerSettings
+import com.signagex.ai.data.pop.ContentPlayReport
+import com.signagex.ai.data.pop.UserInteractionMonitor
 import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.service.MqttClientService
 import com.signagex.ai.data.state.PlayerStateStore
@@ -164,7 +166,7 @@ class PlayerActivity : AppCompatActivity() {
                 is ConnectingScreen -> displayFullScreenFragment(ConnectingFragment())
                 is ApplyRotation -> handleRotation(uiState.rotation)
                 is DownloadingScreen -> downloadingScreen(uiState.mediaList)
-                is DisplayMedia -> displayMedia(uiState.campaign)
+                is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason)
                 is OffHoursScreen -> displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
             }
         }
@@ -390,9 +392,14 @@ class PlayerActivity : AppCompatActivity() {
 
     private var currentCampaignId: String? = null
     private var currentCampaignResolution: Resolution = Resolution(1280, 720)
+    private var currentPlaybackReason: String = ContentPlayReport.REASON_SCHEDULED
 
-    private fun displayMedia(campaign: Campaign) {
+    private fun displayMedia(
+        campaign: Campaign,
+        playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
+    ) {
         currentCampaignId = campaign.campaign_id
+        currentPlaybackReason = playbackReason
         currentCampaignResolution = campaign.resolution
         // Two displays can land back to back (a playlist push right after start-up). The zone
         // fragments of the first were still pending when the second removed their container,
@@ -424,7 +431,9 @@ class PlayerActivity : AppCompatActivity() {
 
                 frameLayout.addView(layout)
                 loadZoneFragment(
-                    ZoneFragment.newInstance(zone, campaign.campaign_id, campaign.resolution),
+                    ZoneFragment.newInstance(
+                        zone, campaign.campaign_id, campaign.resolution, playbackReason,
+                    ),
                     layout.id
                 )
             }
@@ -452,7 +461,11 @@ class PlayerActivity : AppCompatActivity() {
         touchCircleView.onTouchFeedback(event)
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { tapStartX = event.x; tapStartY = event.y; tapCandidate = true }
+            MotionEvent.ACTION_DOWN -> {
+                tapStartX = event.x; tapStartY = event.y; tapCandidate = true
+                // Proof of play: the item on screen right now was touched (`user_touched`).
+                UserInteractionMonitor.onInteraction()
+            }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapCandidate = false
             MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.x - tapStartX) > slop || kotlin.math.abs(event.y - tapStartY) > slop) tapCandidate = false
             MotionEvent.ACTION_UP -> {
@@ -492,7 +505,9 @@ class PlayerActivity : AppCompatActivity() {
     fun loadZoneFragment(zone: CampaignZone, id: Int) {
         Log.d("PlayerActivity", "loadZoneFragment: ${zone.width}")
         val campaignId = currentCampaignId.orEmpty()
-        val fragment = ZoneFragment.newInstance(zone, campaignId, currentCampaignResolution)
+        val fragment = ZoneFragment.newInstance(
+            zone, campaignId, currentCampaignResolution, currentPlaybackReason,
+        )
         loadZoneFragment(fragment, id)
     }
 

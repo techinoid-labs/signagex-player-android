@@ -1,17 +1,22 @@
 package com.signagex.ai.data.pop
 
 import com.signagex.ai.domain.model.common.MediaItem
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Tracks the start/end of a single content play to compute duration and playback time.
  * One instance per play — create when content starts, finalize when content ends.
+ *
+ * @param playbackReason any internal reason; mapped onto the contract set when queued.
+ * @param campaignId the published campaign / playlist / `content_<id>` the item came from, when
+ *        known. Null for interactivity content (its id is an interactivity, not a campaign).
+ * @param zoneId the payload zone's numeric `id`.
  */
 class ContentPlayTracker(
     val mediaItem: MediaItem,
     val playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
+    val campaignId: String? = null,
+    val zoneId: Int? = null,
+    val zoneName: String? = null,
 ) {
     val startTimeMs: Long = System.currentTimeMillis()
 
@@ -22,7 +27,7 @@ class ContentPlayTracker(
      * Returns the wall-clock seconds this content was displayed.
      */
     fun getElapsedSeconds(): Int {
-        return ((System.currentTimeMillis() - startTimeMs) / 1000).toInt()
+        return ((System.currentTimeMillis() - startTimeMs) / 1000).toInt().coerceAtLeast(0)
     }
 
     /**
@@ -32,16 +37,11 @@ class ContentPlayTracker(
         return mediaItem.settings?.duration ?: getElapsedSeconds()
     }
 
+    /** True when someone touched the screen while this item was up. */
+    fun wasTouched(): Boolean = UserInteractionMonitor.interactedSince(startTimeMs)
+
     /**
      * Returns the ISO 8601 UTC timestamp of when this play started.
      */
-    fun getPlayedAtIso(): String {
-        return ISO_UTC_FORMAT.format(startTimeMs)
-    }
-
-    companion object {
-        private val ISO_UTC_FORMAT = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-    }
+    fun getPlayedAtIso(): String = ContentPopQueue.isoUtc(startTimeMs)
 }
