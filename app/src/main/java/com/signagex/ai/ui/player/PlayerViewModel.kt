@@ -571,7 +571,10 @@ class PlayerViewModel @Inject constructor(
             return
         }
         // Queued on-demand content (mode queue / playqueue) waits for a content boundary.
-        pendingOnDemand.poll()?.let { (id, repeat) -> playOnDemand(id, repeat, MODE_PLAY); return }
+        if (pendingOnDemand.startNextPlayable { id, repeat ->
+                val campaign = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == id }
+                campaign != null && startOnDemand(campaign, repeat)
+            }) return
         // The end of a campaign is the content boundary a queued `enqueue` has been waiting for.
         if (drainInteractivityQueue()) return
 
@@ -739,9 +742,14 @@ class PlayerViewModel @Inject constructor(
             MODE_PLAY_QUEUE -> if (busy) { pendingOnDemand.add(campaignId to repeat); return }
             else -> pendingOnDemand.clear()
         }
+        startOnDemand(campaign, repeat)
+    }
+
+    private fun startOnDemand(campaign: Campaign, repeat: Int): Boolean {
+        val campaignId = campaign.campaign_id
         if (DownloadHelper.getDownloadableMedia(listOf(campaign), application).isNotEmpty()) {
             Log.w(TAG, "on-demand $campaignId still downloading — not playing yet")
-            return
+            return false
         }
 
         cancelDuration()
@@ -762,6 +770,7 @@ class PlayerViewModel @Inject constructor(
             delay(total)
             finishOnDemand()
         }
+        return true
     }
 
     /**
