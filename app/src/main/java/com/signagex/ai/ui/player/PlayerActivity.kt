@@ -48,6 +48,7 @@ import com.signagex.ai.ui.fragments.zone.CompositionFragment
 import com.signagex.ai.ui.fragments.zone.ZoneFragment
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ApplyRotation
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.ConnectingScreen
+import com.signagex.ai.data.nowplaying.NowPlaying
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DisplayMedia
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.DownloadingScreen
 import com.signagex.ai.ui.player.PlayerViewModel.UIManager.NoContentScreen
@@ -64,6 +65,10 @@ import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class PlayerActivity : AppCompatActivity() {
+    /** `now_playing`: what this activity puts on screen, reported to the CMS as it happens. */
+    @javax.inject.Inject
+    lateinit var nowPlayingReporter: com.signagex.ai.data.nowplaying.NowPlayingReporter
+
     private lateinit var frameLayout: FrameLayout
     private lateinit var windowManager: WindowManager
 
@@ -162,12 +167,18 @@ class PlayerActivity : AppCompatActivity() {
                 is StoppedScreen -> displayFullScreenFragment(
                     StoppedFragment.newInstance(uiState.reason, uiState.playerCode)
                 )
-                is NoContentScreen -> displayFullScreenFragment(NoContentFragment())
+                is NoContentScreen -> {
+                    displayFullScreenFragment(NoContentFragment())
+                    nowPlayingReporter.screenShown(NowPlaying.KEY_NO_CONTENT, NowPlaying.REASON_NO_CONTENT)
+                }
                 is ConnectingScreen -> displayFullScreenFragment(ConnectingFragment())
                 is ApplyRotation -> handleRotation(uiState.rotation)
                 is DownloadingScreen -> downloadingScreen(uiState.mediaList)
                 is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason)
-                is OffHoursScreen -> displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
+                is OffHoursScreen -> {
+                    displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
+                    nowPlayingReporter.screenShown(NowPlaying.KEY_OFF_HOURS, NowPlaying.REASON_OFF_HOURS)
+                }
             }
         }
 
@@ -417,8 +428,14 @@ class PlayerActivity : AppCompatActivity() {
 
         // SGX-017: COMPOSITION_RESOLUTION_THRESHOLD (625px) gates the composition renderer.
         // Campaigns at exactly 625x625 use CompositionFragment; all others use ZoneFragment.
-        if (campaign.resolution.height == COMPOSITION_RESOLUTION_THRESHOLD &&
-            campaign.resolution.width == COMPOSITION_RESOLUTION_THRESHOLD) {
+        val isComposition = campaign.resolution.height == COMPOSITION_RESOLUTION_THRESHOLD &&
+            campaign.resolution.width == COMPOSITION_RESOLUTION_THRESHOLD
+        // The first zone's ZoneFragment reports its items; a composition has none to report.
+        nowPlayingReporter.layoutShown(
+            campaign, playbackReason,
+            mainZoneReports = !isComposition && campaign.zones.firstOrNull()?.mediaItems?.isNotEmpty() == true,
+        )
+        if (isComposition) {
             frameLayout.setBackgroundColor(android.graphics.Color.parseColor("#ffffff"))
 
             for (index in campaign.zones.indices) {
@@ -437,6 +454,7 @@ class PlayerActivity : AppCompatActivity() {
                 loadZoneFragment(
                     ZoneFragment.newInstance(
                         zone, campaign.campaign_id, campaign.resolution, playbackReason,
+                        mainZone = index == 0,
                     ),
                     layout.id
                 )

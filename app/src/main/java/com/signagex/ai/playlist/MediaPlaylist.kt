@@ -21,6 +21,9 @@ class MediaPlaylist {
     }
 
 
+    /** Position of the item [getNextMedia] last returned; -1 before the first. */
+    fun currentIndex(): Int = mediaPointer
+
     fun getNextMedia(): MediaItem {
         mediaPointer = getMediaPointer()
         return mediaPlaylist[mediaPointer]

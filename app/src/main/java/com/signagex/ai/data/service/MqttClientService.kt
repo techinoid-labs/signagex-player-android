@@ -93,6 +93,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     @Inject
     lateinit var proofScreenshotManager: ProofScreenshotManager
 
+    @Inject
+    lateinit var nowPlayingReporter: com.signagex.ai.data.nowplaying.NowPlayingReporter
+
     private var logSendingJob: Job? = null
 
     private var resourceUsageCollector: ResourceUsageCollector? = null
@@ -462,6 +465,11 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             if (action.lowercase() in setOf("start_remote_view", "stop_remote_view", "high_res", "low_res", "click", "scroll", "long_press", "send_text", "press_back", "press_home", "screen_rotate", "remote_v2", "image", "remote_ack", "remote_summary")) return
             // Our own acknowledgement, handed back because we subscribe to this topic.
             if (action == ContentSyncAck.ACTION) return
+            // The CMS opened the Playing Loop: say what is on screen right now.
+            if (action == com.signagex.ai.data.nowplaying.NowPlaying.ACTION_REQUEST) {
+                nowPlayingReporter.republish()
+                return
+            }
             if (action == ContentSyncAck.PUBLISH_CAMPAIGN) ContentSyncAck.expect(jsonObject)
             if (jsonObject.has("action")) handleInstantActions(jsonObject)
             mqttMessageManager.parse(message)

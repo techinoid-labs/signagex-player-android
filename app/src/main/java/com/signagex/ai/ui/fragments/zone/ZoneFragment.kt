@@ -22,6 +22,7 @@ import com.signagex.ai.adslot.pop.ProofOfPlayRepository
 import com.signagex.ai.data.pop.ContentPlayReport
 import com.signagex.ai.data.pop.ContentPlayTracker
 import com.signagex.ai.data.pop.ContentProofOfPlayPublisher
+import com.signagex.ai.data.nowplaying.NowPlayingReporter
 import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.domain.model.campaign.CampaignZone
 import com.signagex.ai.domain.model.campaign.Resolution
@@ -54,6 +55,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
     @Inject
     lateinit var restrictionEngine: RestrictionEngine
 
+    @Inject
+    lateinit var nowPlayingReporter: NowPlayingReporter
+
+    /** The layout's first top-level zone: the one whose items `now_playing` reports. */
+    private var isMainZone = false
+
     private lateinit var mainFrameLayout: FrameLayout
     private lateinit var mMediaPlaylist: MediaPlaylist
 
@@ -85,6 +92,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         layoutCampaignId = requireArguments().getString(ARG_CAMPAIGN_ID)
+        isMainZone = requireArguments().getBoolean(ARG_MAIN_ZONE, false)
         playbackReason = requireArguments().getString(ARG_PLAYBACK_REASON)
             ?: ContentPlayReport.REASON_SCHEDULED
         mCampaignResolution =
@@ -164,6 +172,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
             }
 
             if (mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN) {
+                reportNowPlaying(mediaItem, null)
                 handleNestedZones(mediaItem.zones.orEmpty(), parentCampaign)
                 return
             }
@@ -205,6 +214,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     } else {
                         play.durationSeconds
                     }
+                    reportNowPlaying(play.resolvedMedia, play.durationSeconds.takeIf { playlistSize > 1 })
                     setDuration(duration, parentCampaign)
                     return
                 }
@@ -217,6 +227,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                         skippedCount++
                         continue
                     }
+                    reportNowPlaying(mediaItem, (mediaItem.settings?.duration ?: 10).takeIf { playlistSize > 1 })
                     if (playlistSize == 1) {
                         // Single-item playlist never re-enters this loop, so there's no
                         // natural point to finalize the play. Flush it periodically instead.
@@ -239,6 +250,15 @@ class ZoneFragment : Fragment(), IPlaylistController {
             delay(EMPTY_ZONE_RETRY_MS)
             withContext(Dispatchers.Main) { playNextMedia(parentCampaign) }
         }
+    }
+
+    /**
+     * `now_playing`: the main zone tells the CMS which of its items is on screen. [durationS]
+     * is null when the item stays until the layout itself changes (single-item zone).
+     */
+    private fun reportNowPlaying(mediaItem: MediaItem, durationS: Int?) {
+        if (!isMainZone) return
+        nowPlayingReporter.itemShown(layoutCampaignId, mMediaPlaylist.currentIndex(), mediaItem, durationS)
     }
 
     /**
@@ -498,6 +518,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_CAMPAIGN_ID = "campaign_id"
         private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
         private const val ARG_PLAYBACK_REASON = "playback_reason"
+        private const val ARG_MAIN_ZONE = "main_zone"
         private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
 
         /** SGX-041: gap between two MediaCodec allocations, so they never land together. */
@@ -512,6 +533,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
             campaignId: String,
             campaignResolution: Resolution? = null,
             playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
+            mainZone: Boolean = false,
         ): ZoneFragment {
             val fragment = ZoneFragment()
             val args = Bundle()
@@ -519,6 +541,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
             args.putString(ARG_CAMPAIGN_ID, campaignId)
             campaignResolution?.let { args.putSerializable(ARG_CAMPAIGN_RESOLUTION, it) }
             args.putString(ARG_PLAYBACK_REASON, playbackReason)
+            args.putBoolean(ARG_MAIN_ZONE, mainZone)
             fragment.arguments = args
             return fragment
         }
