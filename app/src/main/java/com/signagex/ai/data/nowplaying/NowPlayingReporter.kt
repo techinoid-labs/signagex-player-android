@@ -130,7 +130,9 @@ class NowPlayingReporter @Inject constructor(
         if (!force && !throttle.shouldSend(state.key, state.childIndex, now)) return
         val topic = prefs.getString(PREF_DEVICE_CODE)
         if (topic.isNullOrEmpty()) return
-        scope.launch {
+        // Main thread: the Paho Android client's service binding is not safe to call
+        // from IO threads (publishes there failed intermittently on the device).
+        scope.launch(Dispatchers.Main) {
             try {
                 val payload = NowPlaying.build(state, System.currentTimeMillis()).toString()
                 mqtt.publish(topic, payload, retained = false)
