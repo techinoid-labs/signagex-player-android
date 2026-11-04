@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -549,6 +550,15 @@ class PlayerViewModel @Inject constructor(
         application.registerReceiver(networkReceiver, filter)
     }
 
+    /** Vendor decoder-leak safety net: free memory checked every minute (see CodecMemoryGuard). */
+    private var codecRestartRunning = false
+    private val codecMemoryWatch = viewModelScope.launch(Dispatchers.IO) {
+        while (isActive) {
+            delay(60_000)
+            com.signagex.ai.data.diagnostics.CodecMemoryGuard.check()
+        }
+    }
+
     private fun displayNextCampaign() {
         // SGX-045: Prevent concurrent re-entry from validity listener + duration timer
         if (isDisplayingCampaign) {
@@ -568,6 +578,28 @@ class PlayerViewModel @Inject constructor(
         }
         if (onDemandCampaignId != null) {
             Log.i(TAG, "on-demand $onDemandCampaignId is on screen — deferring campaign rotation")
+            return
+        }
+        // Low on memory because the vendor decoder service leaked frame buffers: restart it
+        // here, between items, then show the next one (a ~1 s pause instead of an OOM kill).
+        if (com.signagex.ai.data.diagnostics.CodecMemoryGuard.restartPending) {
+            if (codecRestartRunning) return
+            codecRestartRunning = true
+            viewModelScope.launch(Dispatchers.IO) {
+                val freedMb = com.signagex.ai.data.diagnostics.CodecMemoryGuard.restartIfPending()
+                if (freedMb != null) {
+                    logManager.addLog(
+                        "player_logs",
+                        "Freed ~$freedMb MB held by the video decoder service (low memory)",
+                        LogLevel.WARNING,
+                        "",
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    codecRestartRunning = false
+                    displayNextCampaign()
+                }
+            }
             return
         }
         // Queued on-demand content (mode queue / playqueue) waits for a content boundary.

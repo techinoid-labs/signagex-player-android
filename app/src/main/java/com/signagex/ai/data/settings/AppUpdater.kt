@@ -115,7 +115,11 @@ object AppUpdater {
         if (PlayerConfig.current.apply_app_updates != true || !busy.compareAndSet(false, true)) return@withContext
         try {
             val release = fetchLatest() ?: return@withContext
-            if (compareVersions(release.getString("version"), installedVersion(context)) > 0 && hasRoot()) applyRelease(context, release)
+            val latest = release.getString("version")
+            val installed = installedVersion(context)
+            val newer = compareVersions(latest, installed) > 0
+            Log.i(TAG, "auto-update check: latest $latest, installed $installed${if (newer) " — updating" else " — up to date"}")
+            if (newer && hasRoot()) applyRelease(context, release)
         } catch (e: Exception) {
             Log.w(TAG, "Automatic update failed: ${e.javaClass.simpleName}")
         } finally {

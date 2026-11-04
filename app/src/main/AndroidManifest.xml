@@ -83,6 +83,7 @@
             android:name=".ui.player.PlayerActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"
             android:exported="true"
+            android:launchMode="singleTask"
             android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize"
             tools:ignore="DiscouragedApi" />
