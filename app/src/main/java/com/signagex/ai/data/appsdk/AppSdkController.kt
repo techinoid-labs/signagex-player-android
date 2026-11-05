@@ -305,6 +305,42 @@ class AppSdkController @Inject constructor(
     /** Every stored attribute, for the Local API's `GET /attribute`. */
     fun attributeValues(): Map<String, Any> = attributeStore.values()
 
+    /**
+     * `update_player_attributes` on `<player_code>/attrs` (plugin contract §1b): the backend's
+     * full copy, `data.attrs = { key: { value, updated_at, source } }`, and `data.removed`.
+     * For each key the newer value wins - this screen's own (a plugin may have just written
+     * it) or the CMS's - so a stale retained message never undoes a plugin's value.
+     */
+    fun applyCmsAttributes(message: JSONObject) {
+        val data = message.optJSONObject("data") ?: return
+        val changes = LinkedHashMap<String, Any?>()
+        data.optJSONObject("attrs")?.let { attrs ->
+            for (key in attrs.keys()) {
+                val entry = attrs.optJSONObject(key) ?: continue
+                val theirs = parseIsoMillis(entry.optString("updated_at")) ?: 0L
+                val ours = attributeStore.updatedAt(key)
+                if (ours != null && ours >= theirs) continue
+                changes[key] = PlayerAttributeStore.fromJson(entry.opt("value"))
+            }
+        }
+        data.optJSONArray("removed")?.let { removed ->
+            for (i in 0 until removed.length()) removed.optString(i).takeIf { it.isNotBlank() }?.let { changes[it] = null }
+        }
+        if (changes.isEmpty()) return
+        // Only removals arrive as null here; a null value inside attrs is not a removal.
+        applyExternalAttributes(changes, source = "cms")
+        Log.i(TAG, "CMS attributes applied: ${changes.keys}")
+    }
+
+    private fun parseIsoMillis(iso: String?): Long? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching {
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+            f.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            f.parse(iso)?.time
+        }.getOrNull()
+    }
+
     fun applyExternalAttributes(changes: Map<String, Any?>, source: String) {
         val changed = attributeStore.put(changes, source)
         if (changed.isNotEmpty()) pushAttributes(changed, except = null)

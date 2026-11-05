@@ -300,7 +300,11 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         try {
             if (isConnected && client != null) {
                 // Subscribe with the topic and QoS level
-                client?.subscribe(arrayOf(topic, "$topic/remote/v2/command"), intArrayOf(qos, qos), null, object : IMqttActionListener {
+                // Player plugins (<code>/plugins) and CMS-set attributes (<code>/attrs) are retained,
+                // so subscribing delivers the latest of each (backend PLAYER_PLUGIN_CONTRACT §1).
+                client?.subscribe(
+                    arrayOf(topic, "$topic/remote/v2/command", "$topic/plugins", "$topic/attrs"),
+                    intArrayOf(qos, qos, qos, qos), null, object : IMqttActionListener {
                     override fun onSuccess(asyncActionToken: IMqttToken) {
                         Log.d(TAG, "Successfully subscribed to topic: $topic")
                         subscribedTopics.add(topic)  // SGX-009: track subscription

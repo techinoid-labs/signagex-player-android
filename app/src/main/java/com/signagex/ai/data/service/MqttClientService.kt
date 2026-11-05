@@ -88,6 +88,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     lateinit var appSdkController: com.signagex.ai.data.appsdk.AppSdkController
 
     @Inject
+    lateinit var pluginRunner: com.signagex.ai.data.appsdk.PluginRunner
+
+    @Inject
     lateinit var logManager: LogQueueManager
 
     @Inject
@@ -253,6 +256,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         screenCaptureManager = ScreenCaptureManager(this)
         // Proof-of-play screenshot timer survives reboots until its `until`.
         proofScreenshotManager.restoreSchedule()
+        // Player plugins: `player_attribute` restrictions read this screen's attributes, and
+        // the last plugin list starts again now (MQTT re-delivers it once connected).
+        com.signagex.ai.data.restriction.RestrictionEngine.attributeSource = { appSdkController.attributeValues() }
+        pluginRunner.restore()
         registerPlayerStateReceiver()
         registerContentAppliedReceiver()
         createSession()
@@ -445,6 +452,22 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }, onMessageReceived = { topic_, message ->
             if (topic_ == "$topic/remote/v2/command") {
                 try { remoteControl.receive(JSONObject(message), false) } catch (_: Exception) {}
+            } else if (topic_ == "$topic/plugins") {
+                try {
+                    val json = JSONObject(message)
+                    if (json.optString("action") == com.signagex.ai.data.appsdk.PluginRunner.ACTION_PUBLISH) {
+                        pluginRunner.onPublish(json)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unreadable player plugin list", e)
+                }
+            } else if (topic_ == "$topic/attrs") {
+                try {
+                    val json = JSONObject(message)
+                    if (json.optString("action") == "update_player_attributes") appSdkController.applyCmsAttributes(json)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unreadable player attributes from the CMS", e)
+                }
             } else parseMessage(message)
         }, topic)
     }

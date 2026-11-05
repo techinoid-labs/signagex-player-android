@@ -25,6 +25,13 @@ class RestrictionEngine {
         val RECURRENCE_OPERATORS = setOf("every-hour", "every-minute", "every-day", "every-week")
 
         private val TIME_PATTERNS = listOf("HH:mm", "H:mm", "h:mm a", "h:mma", "hh:mm a", "hh:mma")
+
+        /**
+         * This screen's player attributes (written by plugins, apps and the CMS), for
+         * `player_attribute` restrictions. Set once by the service; every engine reads it.
+         */
+        @Volatile
+        var attributeSource: (() -> Map<String, Any>)? = null
     }
 
     /**
@@ -184,6 +191,7 @@ class RestrictionEngine {
                 "player_os", "player_platform" -> evaluateTextRestriction(
                     restriction, listOf(context.os), "player_os"
                 )
+                "player_attribute" -> evaluateAttributeRestriction(restriction)
                 else -> {
                     // SGX-056: fail OPEN, not closed. The CMS adds restriction types without a
                     // coordinated player release, and it has already decided this campaign
@@ -239,6 +247,50 @@ class RestrictionEngine {
             }
         }
         Log.d(TAG, "$label $operator check: player=$present, values=$wanted = $result")
+        return result
+    }
+
+    /**
+     * `player_attribute` (backend docs/PLAYER_PLUGIN_CONTRACT.md §4): `values[0]` is the
+     * attribute key, the operands follow. Numbers compare numerically when both sides parse,
+     * otherwise as text (case-sensitive); booleans as "true"/"false". With no value stored
+     * only `empty` matches, so a "play only when" rule waits for the plugin's first value.
+     */
+    private fun evaluateAttributeRestriction(restriction: Restriction): Boolean {
+        val key = restriction.values.firstOrNull()?.trim().orEmpty()
+        if (key.isEmpty()) return true
+        val operands = restriction.values.drop(1)
+        val stored = attributeSource?.invoke()?.get(key)
+        val value = when (stored) {
+            null -> null
+            is List<*> -> stored.joinToString(",")
+            else -> stored.toString()
+        }
+        val operator = restriction.operator.trim().lowercase().replace('_', '-')
+        fun num(s: String?) = s?.trim()?.toDoubleOrNull()
+        fun equalsOperand(op: String): Boolean {
+            val a = num(value); val b = num(op)
+            return if (a != null && b != null) a == b else value == op
+        }
+        val result = when (operator) {
+            "empty" -> value == null
+            "not-empty" -> value != null
+            "is" -> value != null && operands.firstOrNull()?.let { equalsOperand(it) } == true
+            "is-not" -> value != null && operands.firstOrNull()?.let { !equalsOperand(it) } == true
+            "contains" -> value != null && operands.firstOrNull()?.let { value.contains(it) } == true
+            "not-contains" -> value != null && operands.firstOrNull()?.let { !value.contains(it) } == true
+            "greater-than" -> num(value)?.let { v -> num(operands.firstOrNull())?.let { v > it } } == true
+            "less-than" -> num(value)?.let { v -> num(operands.firstOrNull())?.let { v < it } } == true
+            "is-between" -> num(value)?.let { v ->
+                val lo = num(operands.getOrNull(0)); val hi = num(operands.getOrNull(1))
+                lo != null && hi != null && v >= minOf(lo, hi) && v <= maxOf(lo, hi)
+            } == true
+            else -> {
+                Log.e(TAG, "Unknown player_attribute operator '${restriction.operator}' — ignoring restriction")
+                true
+            }
+        }
+        Log.d(TAG, "player_attribute $key $operator $operands: value=$value = $result")
         return result
     }
 

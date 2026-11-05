@@ -45,6 +45,13 @@ class WebViewFragment : BaseFragment() {
     @Inject
     lateinit var sharedPrefsHelper: SharedPrefsHelper
 
+    // The web app JavaScript API (window.signage, backend APP_SDK_CONTRACT): player
+    // attributes, attrchanged, events. Same bridge the hidden plugin pages use.
+    @Inject
+    lateinit var appSdkController: com.signagex.ai.data.appsdk.AppSdkController
+
+    private var sdkHost: com.signagex.ai.data.appsdk.SignageXHost? = null
+
     /** Scopes speech to this page, so one zone's teardown cannot silence another's. */
     private val ttsOwner: String = "webview-${hashCode()}"
 
@@ -120,6 +127,26 @@ class WebViewFragment : BaseFragment() {
                 ),
                 SignageJsBridge.JS_NAME,
             )
+            // A SignageX web app page gets the SDK bridge, bound before the first load.
+            if (media?.mediaType == FragmentFactory.WEB_APP_INSTANCE) {
+                val instanceId = com.signagex.ai.data.appsdk.SignageXHost.instanceIdFrom(media?.mediaUrl)
+                    ?: media?.id?.toString()
+                if (!instanceId.isNullOrBlank()) {
+                    val host = com.signagex.ai.data.appsdk.SignageXHost(
+                        this, instanceId, appSdkController,
+                        object : com.signagex.ai.data.appsdk.SignageXHost.ItemControl {
+                            override fun stopThisItem(delayMs: Long, stopParentCampaign: Boolean, partialPlayback: Boolean) {
+                                pageHandler.postDelayed({ requestStopCampaign() }, delayMs.coerceAtLeast(0))
+                            }
+                            override fun stopCurrentCampaign() = requestStopCampaign()
+                        },
+                    )
+                    addJavascriptInterface(host, com.signagex.ai.data.appsdk.SignageXHost.JS_NAME)
+                    appSdkController.register(host)
+                    sdkHost = host
+                }
+            }
+
             // Binding takes a second or two; start it now rather than on the first phrase, which
             // a widget asks for about half a second after its first card renders.
             ttsEngine.init()
@@ -129,6 +156,14 @@ class WebViewFragment : BaseFragment() {
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     Log.d(TAG, "Navigating to URL: $url")
                     return false
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    // Only the web app page this zone loaded may use the bridge (it is served
+                    // from the cache as file://, so it is matched by URL, not by path).
+                    sdkHost?.pageAllowed = url != null &&
+                        (url == currentUrl || com.signagex.ai.data.appsdk.SignageXHost.instanceIdFrom(url) != null)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -264,6 +299,11 @@ class WebViewFragment : BaseFragment() {
     }
 
     private fun releaseWebViewResources() {
+        sdkHost?.let {
+            appSdkController.unregister(it)
+            it.release()
+        }
+        sdkHost = null
         val wv = webView ?: return
         webView = null // Late page callbacks must not target a detached or replacement view.
         wv.apply {
