@@ -28,6 +28,9 @@ class PlayerAttributeStore @Inject constructor(context: Context) {
         load()
     }
 
+    /** When [key] was last written here (epoch ms), or null if it is not stored. */
+    fun updatedAt(key: String): Long? = synchronized(lock) { entries[key]?.updatedAt }
+
     /** Plain values for every stored attribute, for the welcome `state.attrs`. */
     fun values(): Map<String, Any> = synchronized(lock) { entries.mapValues { it.value.value } }
 
