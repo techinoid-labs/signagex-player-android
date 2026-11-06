@@ -253,6 +253,13 @@ class WebViewFragment : BaseFragment() {
             if (urlToLoad != null) {
                 currentUrl = urlToLoad
                 loadRetryCount = 0
+                // Allow the bridge for the page we are about to load *before* loading it.
+                // onPageStarted reaches the UI thread asynchronously, and a page served from
+                // the local cache can run its script (the SDK's synchronous hello()) first; the
+                // bridge then refused the handshake, the SDK gave up, and the app showed no
+                // attribute values for that whole slot. onPageStarted still revokes access if
+                // the page navigates anywhere else.
+                sdkHost?.pageAllowed = true
                 Log.d(TAG, "Loading URL: $urlToLoad")
                 webView?.loadUrl(urlToLoad)
             } else {

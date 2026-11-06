@@ -129,6 +129,9 @@ class PluginRunner @Inject constructor(
             controller.register(host)
             host.size = PLUGIN_SIZE_PX to PLUGIN_SIZE_PX
             running[spec.instanceId] = Running(spec, webView, host)
+            // Allowed before loading: onPageStarted arrives asynchronously, and a refused
+            // hello() makes the SDK give up, so the plugin could never write its values.
+            host.pageAllowed = true
             webView.loadUrl(spec.url)
             Log.i(TAG, "Started plugin ${spec.name} (${spec.instanceId}) from ${spec.url}")
         } catch (e: Exception) {

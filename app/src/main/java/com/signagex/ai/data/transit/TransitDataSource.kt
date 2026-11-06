@@ -70,6 +70,17 @@ class TransitDataSource @Inject constructor(
     fun start() {
         if (subscribers++ > 0) return
 
+        // Most screens don't have demoTDM. Check once, quietly, instead of failing the
+        // register and the read on every web app zone (it logged a stack trace each time).
+        // Nothing is started, so stop() has nothing to tear down or log either.
+        if (!isProviderInstalled()) {
+            if (!loggedMissing) {
+                loggedMissing = true
+                Log.i(TAG, "demoTDM not installed (${TransitContract.AUTHORITY}); transit data is off")
+            }
+            return
+        }
+
         val workerThread = HandlerThread("TransitObserver").apply { start() }
         val workerHandler = Handler(workerThread.looper)
         val contentObserver = object : ContentObserver(workerHandler) {
@@ -100,6 +111,8 @@ class TransitDataSource @Inject constructor(
     fun stop() {
         if (subscribers == 0) return
         if (--subscribers > 0) return
+        // demoTDM absent: start() set nothing up.
+        if (observer == null && thread == null) return
 
         observer?.let {
             runCatching { context.contentResolver.unregisterContentObserver(it) }
@@ -149,7 +162,16 @@ class TransitDataSource @Inject constructor(
         null
     }
 
+    /** Whether demoTDM's transit Content Provider exists on this device. */
+    private fun isProviderInstalled(): Boolean =
+        runCatching { context.packageManager.resolveContentProvider(TransitContract.AUTHORITY, 0) != null }
+            .getOrDefault(false)
+
     companion object {
         private const val TAG = "TransitDataSource"
+
+        /** "Not installed" is logged once per app run, not on every zone. */
+        @Volatile
+        private var loggedMissing = false
     }
 }
