@@ -69,6 +69,14 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         return view
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        // Images animated in with their transition but videos never did: the only
+        // call was in applyDefaultSettings(), which nothing invokes. The surface is
+        // a TextureView, so fades and slides render on video too.
+        applyTransition(view, media?.settings?.transition)
+    }
+
 
     override fun onResume() {
         super.onResume()
