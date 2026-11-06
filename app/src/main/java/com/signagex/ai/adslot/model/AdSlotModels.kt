@@ -27,6 +27,18 @@ data class AdSlotSchedule(
     val allocation: AdSlotAllocation? = null,
     val time_frames: List<String>? = null,
     val ad_duration_seconds: Int? = null,
+    /** Weekly rules (CMS ad campaigns); see AdFrequencyPolicy. Absent on older ads. */
+    val rules: List<AdScheduleRule>? = null,
+) : Serializable
+
+data class AdScheduleRule(
+    /** ISO weekdays, 1 = Monday … 7 = Sunday. */
+    val days: List<Int>? = null,
+    /** Local "HH:mm"; "24:00" is the end of the day. */
+    val from: String? = null,
+    val to: String? = null,
+    /** Cap per clock hour; null = every loop. */
+    val plays_per_hour: Int? = null,
 ) : Serializable
 
 data class AdSlotAllocation(

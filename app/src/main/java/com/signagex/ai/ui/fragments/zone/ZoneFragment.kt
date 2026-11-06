@@ -17,6 +17,7 @@ import com.signagex.ai.FragmentFactory.NESTED_CAMPAIGN
 import com.signagex.ai.R
 import com.signagex.ai.adslot.playback.AdSlotPlayDecision
 import com.signagex.ai.adslot.playback.AdSlotPlaybackCoordinator
+import com.signagex.ai.adslot.playback.AdSlotSkipReason
 import com.signagex.ai.adslot.playback.ResolvedAdPlay
 import com.signagex.ai.adslot.pop.ProofOfPlayRepository
 import com.signagex.ai.data.pop.ContentPlayReport
@@ -105,6 +106,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     override fun onStop() {
         super.onStop()
+        // The layout is being rebuilt (republish, schedule change) or the app left the
+        // foreground: the ad on screen is going away before its timer ends. It was seen, so
+        // report it. Before, it was silently dropped, which is why plays that clearly
+        // appeared on screen had no proof of play.
+        finalizeAdPlayOnExit()
         durationJob?.cancel()
         contentPopHeartbeatJob?.cancel()
         stopRequestJob?.cancel()
@@ -118,10 +124,27 @@ class ZoneFragment : Fragment(), IPlaylistController {
         contentPopHeartbeatJob = null
         stopRequestJob?.cancel()
         stopRequestJob = null
-        pendingAdPlay = null
+        finalizeAdPlayOnExit()
         // Report whatever was in-flight rather than silently discarding it.
         finalizeContentPlay()
         super.onDestroyView()
+    }
+
+    /**
+     * Reports the ad on screen when the zone goes away before the ad's timer ran out: as
+     * completed when (nearly) all of it was shown, as a partial play otherwise. Under a
+     * second on screen is not a play.
+     */
+    private fun finalizeAdPlayOnExit() {
+        val play = pendingAdPlay ?: return
+        pendingAdPlay = null
+        val shownMs = System.currentTimeMillis() - play.startedAtMs
+        val fullMs = play.durationSeconds.coerceAtLeast(1) * 1000L
+        when {
+            shownMs >= fullMs * 9 / 10 -> proofOfPlayRepository.recordCompletedPlay(play)
+            shownMs >= MIN_AD_SHOWN_MS -> proofOfPlayRepository.recordPartialPlay(play, shownMs)
+            else -> Log.d(TAG, "ad ${play.slot.slot_timeline_id} left after ${shownMs}ms — not a play")
+        }
     }
 
     private fun handeZone(campaignZone: CampaignZone) {
@@ -150,6 +173,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
 
         var skippedCount = 0
+        // An ad that is only waiting for its spacing must be looked at again soon: in a zone
+        // with nothing else to play, the 30 s retry would stretch "one every 30 s" to 40 s.
+        var waitingOnFrequency = false
         while (skippedCount < playlistSize) {
             val mediaItem = mMediaPlaylist.getNextMedia()
             removeAllFragments(childFragmentManager)
@@ -194,6 +220,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                         "ad slot skipped (${mediaItem.id}) in zone ${parentCampaign.id}: " +
                             "${decision.reason} — trying next item",
                     )
+                    if (decision.reason == AdSlotSkipReason.FREQUENCY) waitingOnFrequency = true
                     skippedCount++
                 }
 
@@ -209,13 +236,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
                         skippedCount++
                         continue
                     }
-                    val duration = if (playlistSize == 1) {
-                        Int.MAX_VALUE
-                    } else {
-                        play.durationSeconds
-                    }
+                    // Always timed, even when the ad is the zone's only item: each run is one
+                    // play that is reported and counted, and the next run checks the ad's
+                    // schedule and frequency again. An untimed ad stayed on screen forever
+                    // and never produced a proof of play.
                     reportNowPlaying(play.resolvedMedia, play.durationSeconds.takeIf { playlistSize > 1 })
-                    setDuration(duration, parentCampaign)
+                    setDuration(play.durationSeconds.coerceAtLeast(1), parentCampaign)
                     return
                 }
 
@@ -246,8 +272,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         // itself changes, so a window that opens in five minutes would never be noticed.
         Log.w(TAG, "all media skipped or unavailable in zone ${parentCampaign.id} — retrying later")
         durationJob?.cancel()
+        val retryMs = if (waitingOnFrequency) FREQUENCY_RETRY_MS else EMPTY_ZONE_RETRY_MS
         durationJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            delay(EMPTY_ZONE_RETRY_MS)
+            delay(retryMs)
             withContext(Dispatchers.Main) { playNextMedia(parentCampaign) }
         }
     }
@@ -526,6 +553,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
         /** SGX-056: how often a zone with nothing playable re-checks. Matches the campaign scheduler's tick. */
         private const val EMPTY_ZONE_RETRY_MS = 30_000L
+
+        /** How soon a zone whose only ad is waiting for its spacing looks again. */
+        private const val FREQUENCY_RETRY_MS = 5_000L
+
+        /** An ad on screen for less than this when its zone goes away is not reported. */
+        private const val MIN_AD_SHOWN_MS = 1_000L
         const val TAG = "ZoneFragment"
 
         fun newInstance(

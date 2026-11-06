@@ -35,7 +35,13 @@ class AdSlotScheduleEvaluator @Inject constructor(
         timeZone = localTimeZone
     }
 
-    fun shouldPlay(slot: AdSlotPayload): Boolean {
+    fun shouldPlay(slot: AdSlotPayload): Boolean = blockReason(slot) == null
+
+    /**
+     * Why the slot may not play right now, or null when it may. [BLOCK_FREQUENCY] means only
+     * "not yet": the slot is in schedule but waiting for its spacing or the next clock hour.
+     */
+    fun blockReason(slot: AdSlotPayload): String? {
         playCounterStore.syncBaseline(slot)
 
         // SGX-045: skip_playback flag is ignored — time-based scheduling controls playback.
@@ -49,30 +55,55 @@ class AdSlotScheduleEvaluator @Inject constructor(
 
         if (!isWithinFlightDates(slot)) {
             Log.d(TAG, "outside flight dates for ${slot.slot_timeline_id}")
-            return false
+            return BLOCK_SCHEDULE
         }
 
         if (!isWithinFlightTimes(slot)) {
             Log.d(TAG, "outside flight times for ${slot.slot_timeline_id}")
-            return false
+            return BLOCK_SCHEDULE
         }
 
         val daypart = DaypartResolver.currentDaypart()
         val schedule = slot.schedule
 
-        if (schedule?.enabled == true) {
+        // Ads with weekly rules: the CMS decides when they play (in the screen's time zone)
+        // and stops sending their items outside those windows. Their `dayparts` list is only
+        // a summary for older players, built on the CMS's daypart hours (evening 18-24,
+        // night 0-6), which differ from DaypartResolver's (evening 18-22, night 22-6);
+        // checking it here cut an evening ad off at 22:00.
+        val hasRules = !schedule?.rules.isNullOrEmpty()
+        if (schedule?.enabled == true && !hasRules) {
             val allowedDayparts = schedule.dayparts.orEmpty()
             if (allowedDayparts.isNotEmpty() && allowedDayparts.none { it.equals(daypart, ignoreCase = true) }) {
                 Log.d(TAG, "daypart $daypart not in $allowedDayparts")
-                return false
+                return BLOCK_SCHEDULE
             }
         }
 
-        val frequencyCap = playCounterStore.getFrequencyCap(slot, daypart)
-        val playCount = playCounterStore.getPlayCount(slot.slot_timeline_id, daypart)
-        if (playCount >= frequencyCap) {
-            Log.d(TAG, "frequency cap reached: $playCount >= $frequencyCap")
-            return false
+        val rules = schedule?.rules.orEmpty()
+        if (rules.isNotEmpty()) {
+            // CMS ad campaigns: plays_per_hour is a cap per clock hour, spread over the hour.
+            // (The daypart map that comes with it holds the same per-hour number, so it must
+            // not be read as a cap for the whole daypart.)
+            val now = Calendar.getInstance()
+            val cap = AdFrequencyPolicy.playsPerHourNow(rules, now)
+            val decision = AdFrequencyPolicy.decide(
+                cap = cap,
+                playsThisHour = playCounterStore.getHourPlayCount(slot.slot_timeline_id, now.timeInMillis),
+                lastPlayStartMs = playCounterStore.getLastPlayStartMs(slot.slot_timeline_id),
+                nowMs = now.timeInMillis,
+            )
+            if (!decision.allowed) {
+                Log.d(TAG, "frequency: ${decision.reason} (cap $cap/h) for ${slot.slot_timeline_id}")
+                return BLOCK_FREQUENCY
+            }
+        } else {
+            val frequencyCap = playCounterStore.getFrequencyCap(slot, daypart)
+            val playCount = playCounterStore.getPlayCount(slot.slot_timeline_id, daypart)
+            if (playCount >= frequencyCap) {
+                Log.d(TAG, "frequency cap reached: $playCount >= $frequencyCap")
+                return BLOCK_FREQUENCY
+            }
         }
 
         // SGX-054: no duration gate here.
@@ -86,7 +117,7 @@ class AdSlotScheduleEvaluator @Inject constructor(
         // decide. What genuinely stops playback is having no playable item, and the
         // coordinator reports that on its own as NO_PLAYABLE_ITEM.
         Log.d(TAG, "ad slot ${slot.slot_timeline_id} allowed to play (time-based)")
-        return true
+        return null
     }
 
     /**
@@ -155,6 +186,8 @@ class AdSlotScheduleEvaluator @Inject constructor(
 
     companion object {
         private const val TAG = "AdSlotScheduleEvaluator"
+        const val BLOCK_SCHEDULE = "schedule"
+        const val BLOCK_FREQUENCY = "frequency"
     }
 }
 

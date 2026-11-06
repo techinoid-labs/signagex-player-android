@@ -18,7 +18,7 @@ object ProofOfPlayMapper {
         completionPercent: Int,
         durationSeconds: Int = play.durationSeconds,
         errorMessage: String? = null,
-        playedAtEpochMs: Long = System.currentTimeMillis(),
+        playedAtEpochMs: Long = play.startedAtMs,
     ): ProofOfPlayRequest {
         val item = play.slot.items.orEmpty().minByOrNull { it.sort_order }
         val media = play.resolvedMedia
@@ -43,6 +43,7 @@ object ProofOfPlayMapper {
             completion_percent = completionPercent,
             played_at = formatPlayedAt(playedAtEpochMs),
             error_message = errorMessage,
+            client_event_id = play.clientEventId,
         )
     }
 

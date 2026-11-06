@@ -44,13 +44,42 @@ class AdSlotPlayCounterStore @Inject constructor(
         return prefs.getInt(countKey(slotId, daypart), 0)
     }
 
-    fun recordPlay(slotId: String, daypart: String, durationSeconds: Int) {
+    fun recordPlay(
+        slotId: String,
+        daypart: String,
+        durationSeconds: Int,
+        startedAtMs: Long = System.currentTimeMillis(),
+    ) {
         val consumed = prefs.getInt(consumedKey(slotId, daypart), 0) + durationSeconds
         val count = prefs.getInt(countKey(slotId, daypart), 0) + 1
+        val hourKey = hourKey(slotId, startedAtMs)
         prefs.edit()
             .putInt(consumedKey(slotId, daypart), consumed)
             .putInt(countKey(slotId, daypart), count)
+            .putInt(hourKey, prefs.getInt(hourKey, 0) + 1)
+            .putLong(lastStartKey(slotId), startedAtMs)
             .apply()
+        pruneOldKeys()
+    }
+
+    /** Plays of this ad space counted in the clock hour of [nowMs]. */
+    fun getHourPlayCount(slotId: String, nowMs: Long = System.currentTimeMillis()): Int =
+        prefs.getInt(hourKey(slotId, nowMs), 0)
+
+    /** When the last counted play of this ad space started, or null. */
+    fun getLastPlayStartMs(slotId: String): Long? =
+        prefs.getLong(lastStartKey(slotId), -1L).takeIf { it > 0 }
+
+    /** Counters are per day; drop older days once in a while so the file does not grow forever. */
+    private fun pruneOldKeys() {
+        val all = prefs.all
+        if (all.size < PRUNE_ABOVE) return
+        val today = dateKey
+        val editor = prefs.edit()
+        all.keys
+            .filter { it.startsWith("adslot.") && !it.startsWith("adslot.last.") && !it.contains(today) }
+            .forEach { editor.remove(it) }
+        editor.apply()
     }
 
     fun getConsumedSeconds(slotId: String, daypart: String): Int {
@@ -79,7 +108,13 @@ class AdSlotPlayCounterStore @Inject constructor(
     private fun syncTokenKey(slotId: String, daypart: String) =
         "adslot.sync.$dateKey.$slotId.$daypart"
 
+    private fun hourKey(slotId: String, atMs: Long) =
+        "adslot.hour.${SimpleDateFormat("yyyy-MM-dd-HH", Locale.US).format(atMs)}.$slotId"
+
+    private fun lastStartKey(slotId: String) = "adslot.last.$slotId"
+
     companion object {
         private const val PREFS_NAME = "adslot.play.counters"
+        private const val PRUNE_ABOVE = 500
     }
 }
