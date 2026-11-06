@@ -20,4 +20,5 @@ data class ProofOfPlayRequest(
     @SerializedName("completion_percent") val completion_percent: Int,
     @SerializedName("played_at") val played_at: String,
     @SerializedName("error_message") val error_message: String? = null,
+    @SerializedName("client_event_id") val client_event_id: String? = null,
 )

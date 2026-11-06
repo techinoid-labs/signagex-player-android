@@ -31,8 +31,11 @@ class AdSlotPlaybackCoordinator @Inject constructor(
             return AdSlotPlayDecision.Skipped(AdSlotSkipReason.MISSING_PAYLOAD)
         }
 
-        if (!scheduleEvaluator.shouldPlay(slot)) {
-            return AdSlotPlayDecision.Skipped(AdSlotSkipReason.OUT_OF_SCHEDULE)
+        when (scheduleEvaluator.blockReason(slot)) {
+            null -> Unit
+            AdSlotScheduleEvaluator.BLOCK_FREQUENCY ->
+                return AdSlotPlayDecision.Skipped(AdSlotSkipReason.FREQUENCY)
+            else -> return AdSlotPlayDecision.Skipped(AdSlotSkipReason.OUT_OF_SCHEDULE)
         }
 
         // SGX-054: the ONLY reason a scheduled slot does not play. `skip_playback` is
