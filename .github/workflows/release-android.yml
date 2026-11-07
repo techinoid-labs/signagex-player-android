@@ -1,0 +1,115 @@
+# Builds the production player APK and publishes it to the SignageX release
+# feed when `main` carries a new versionName (app/build.gradle.kts).
+#
+# Every push to main runs it, but it only builds and uploads when that version
+# is not already the latest on the feed - a merge without a version bump does
+# nothing. Players then see the update in the CMS (and auto-update ones pick
+# it up), exactly as with a hand-made release.
+#
+# Signed with app/installation/keystore_1.jks, which is in the repo.
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   PLAYER_RELEASE_UPLOAD_KEY   the backend's PLAYER_RELEASE_UPLOAD_KEY
+#   REMOTE_VIEW_PUBLIC_KEY      local.properties remote.view.public.key
+name: Release Android player
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-android
+  cancel-in-progress: false
+
+env:
+  RELEASE_FEED: https://api.signagex.ai/v1/player-releases
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          code=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Version in main: $name ($code)"
+
+      - name: Already released?
+        id: check
+        run: |
+          latest=$(curl -fsS "$RELEASE_FEED/latest?platform=android" | jq -r '.version // empty' || true)
+          echo "Latest on the feed: ${latest:-none}"
+          if [ "$latest" = "${{ steps.version.outputs.name }}" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to release: ${{ steps.version.outputs.name }} is already published."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check secrets
+        if: steps.check.outputs.release == 'true'
+        env:
+          UPLOAD_KEY: ${{ secrets.PLAYER_RELEASE_UPLOAD_KEY }}
+          REMOTE_VIEW: ${{ secrets.REMOTE_VIEW_PUBLIC_KEY }}
+        run: |
+          missing=""
+          [ -n "$UPLOAD_KEY" ] || missing="$missing PLAYER_RELEASE_UPLOAD_KEY"
+          [ -n "$REMOTE_VIEW" ] || missing="$missing REMOTE_VIEW_PUBLIC_KEY"
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.release == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+        if: steps.check.outputs.release == 'true'
+
+      - name: Build production APK
+        if: steps.check.outputs.release == 'true'
+        env:
+          REMOTE_VIEW_PUBLIC_KEY: ${{ secrets.REMOTE_VIEW_PUBLIC_KEY }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testProductionReleaseUnitTest :app:assembleProductionRelease --no-daemon
+
+      - name: Verify the APK
+        if: steps.check.outputs.release == 'true'
+        id: apk
+        run: |
+          apk=$(ls app/build/outputs/apk/production/release/*.apk | head -1)
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt
+          badging=$("$aapt" dump badging "$apk" | head -1)
+          echo "$badging"
+          echo "$badging" | grep -q "versionCode='${{ steps.version.outputs.code }}'" || { echo "::error::APK versionCode mismatch"; exit 1; }
+          echo "path=$apk" >> "$GITHUB_OUTPUT"
+          sha256sum "$apk"
+
+      - name: Publish to the release feed
+        if: steps.check.outputs.release == 'true'
+        env:
+          UPLOAD_KEY: ${{ secrets.PLAYER_RELEASE_UPLOAD_KEY }}
+        run: |
+          curl -fsS -m 600 -X POST "$RELEASE_FEED/upload" \
+            -H "x-release-key: $UPLOAD_KEY" \
+            -F platform=android \
+            -F "version=${{ steps.version.outputs.name }}" \
+            -F "file=@${{ steps.apk.outputs.path }};type=application/vnd.android.package-archive"
+          echo
+          curl -fsS "$RELEASE_FEED/latest?platform=android"
+
+      - name: Keep the APK with the run
+        if: steps.check.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignageX-Player-${{ steps.version.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
