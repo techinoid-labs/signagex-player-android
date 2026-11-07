@@ -101,27 +101,52 @@ data class CompositionObject(
 ) : Serializable
 
 data class CompositionObjectProperties(
+    // Numbers are Double: the composition editor saves decimals (a resized
+    // text's fontSize is e.g. 39.91275), and Gson refuses a decimal for an Int,
+    // which failed the WHOLE content response - one such composition and the
+    // screen stopped updating.
     // Image / content
     val download_url: String? = null,
     val kind: String? = null,
     val content_id: String? = null,
     // Web-app iframe
     val iframeSrc: String? = null,
-    val shadowBlur: Int? = null,
+    val shadowBlur: Double? = null,
     // Text
     val text: String? = null,
-    val fontSize: Int? = null,
+    val fontSize: Double? = null,
     val fontFamily: String? = null,
-    val strokeWidth: Int? = null,
+    val strokeWidth: Double? = null,
     val fill: String? = null,
     val html: String? = null,
     // Shape
     val stroke: String? = null,
-    val sides: Int? = null,
-    val cornerRadius: Int? = null,
-    val rotation: Int? = null,
+    val sides: Double? = null,
+    val cornerRadius: Double? = null,
+    val rotation: Double? = null,
     // Sticker
     val remoteSrc: String? = null,
+    /** Hidden in the editor: not drawn. */
+    val hidden: Boolean? = null,
+    /** Bound to a data feed column: the text / image comes from the feed. */
+    val dataFeed: CompositionDataFeedBinding? = null,
+) : Serializable
+
+/**
+ * A composition element's data feed binding, as the composition editor saves
+ * it. [rowMode] is "all" (cycle every row), "match" (cycle rows where
+ * [matchColumnId] equals [matchValue]) or a row number (always that row).
+ */
+data class CompositionDataFeedBinding(
+    val feedId: String? = null,
+    val columnId: String? = null,
+    val rowMode: String? = null,
+    val matchColumnId: String? = null,
+    val matchValue: String? = null,
+    val initialRow: Double? = null,
+    val step: Double? = null,
+    val cycleDuration: Double? = null,
+    val enableCycleReset: Boolean? = null,
 ) : Serializable
 
 /**
