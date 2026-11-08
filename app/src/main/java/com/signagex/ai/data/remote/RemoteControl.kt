@@ -16,6 +16,9 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 
 /** Bounded v2 session. Unsigned legacy input never enters this dispatcher. */
+/** Under EMQX's default max_packet_size (1 MiB), with room for the MQTT header. */
+internal const val MAX_FRAME_BYTES = 1_000_000
+
 class RemoteControl(private val context: Context, private val mqtt: MqttClientHelper,
     private val crypto: RemoteCrypto, private val code: () -> String?, private val capture: (Boolean, Boolean) -> Unit) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error -> android.util.Log.w("RemoteControl", "Remote operation failed: ${error.javaClass.simpleName}") })
@@ -190,7 +193,17 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             .put("duration_ms", now - started).put("dropped_frames", dropped)
         val key = frameKey ?: return
         val bytes = crypto.seal(frame, key, stream).toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > 2 * 1024 * 1024 || !mqtt.publishRemoteFrame("${code()}/remote", bytes)) dropped++ else upload += bytes.size
+        // EMQX closes the whole connection on a packet over its max_packet_size
+        // (1 MB by default): the player logged "Connection lost (32109)
+        // EOFException" again and again during remote view. The old cap was
+        // 2 MB. High frames are already encoded to fit (ScreenCaptureManager
+        // lowers the JPEG quality, never the resolution); one that still
+        // doesn't is skipped - a single frame, the stream keeps its quality.
+        if (bytes.size > MAX_FRAME_BYTES) {
+            dropped++
+            return
+        }
+        if (!mqtt.publishRemoteFrame("${code()}/remote", bytes)) dropped++ else upload += bytes.size
     }
     @Synchronized fun stop(reason: String) {
         if (active) {

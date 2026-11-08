@@ -10,7 +10,6 @@ import org.eclipse.paho.client.mqttv3.IMqttActionListener
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
 import org.eclipse.paho.client.mqttv3.IMqttToken
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
-import org.eclipse.paho.client.mqttv3.MqttClient.generateClientId
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions
 import org.eclipse.paho.client.mqttv3.MqttException
 import org.eclipse.paho.client.mqttv3.MqttMessage
@@ -58,7 +57,14 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         topic: String,
     ) {
         try {
-            client = MqttAndroidClient(context, BROKER_URL, generateClientId(), MemoryPersistence())
+            // One client per device. Every connect used to build a new client with a
+            // random id and never close the old one, so a recreated service (or a
+            // retry) left several live connections for the same screen - seen as
+            // doubled "connection lost / connected" events. Close the old client,
+            // and connect with the same id every time so the broker replaces any
+            // leftover session instead of keeping both.
+            closeClient()
+            client = MqttAndroidClient(context, BROKER_URL, stableClientId(), MemoryPersistence())
 
             val connectOptions = MqttConnectOptions().apply {
                 // SGX-030: Bulletproof MQTT connection settings
@@ -172,6 +178,26 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         } catch (e: MqttException) {
             Log.e(TAG, "MQTT exception", e)
         }
+    }
+
+    /** Stops the current client, if any, without waiting (its callbacks are detached first). */
+    private fun closeClient() {
+        val old = client ?: return
+        client = null
+        isConnected = false
+        try { old.setCallback(null) } catch (_: Exception) {}
+        try { if (old.isConnected) old.disconnect(0) } catch (_: Exception) {}
+        try { old.unregisterResources() } catch (_: Exception) {}
+        try { old.close() } catch (_: Exception) {}
+    }
+
+    /** The same MQTT client id for this install, so a reconnect replaces the old session. */
+    private fun stableClientId(): String {
+        val prefs = context.getSharedPreferences("mqtt_client", Context.MODE_PRIVATE)
+        prefs.getString("client_id", null)?.let { return it }
+        val id = "sgx-android-" + java.util.UUID.randomUUID().toString().replace("-", "").take(20)
+        prefs.edit().putString("client_id", id).apply()
+        return id
     }
 
     fun disconnect(onDisconnected: () -> Unit, onFailed: () -> Unit) {

@@ -15,6 +15,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
+/**
+ * The largest image (as base64) that still fits the broker's 1 MB packet once
+ * it is wrapped and encrypted (x4/3 again, plus a little JSON).
+ */
+internal const val MAX_FRAME_BASE64 = 700_000
+/** Lowest JPEG quality used to make a frame fit; below it the frame is sent as is (and skipped if too big). */
+internal const val MIN_FIT_QUALITY = 40
+
 class ScreenCaptureManager(context: Context) {
     private var captureJob: Job? = null
     val isRunning: Boolean get() = captureJob?.isActive == true
@@ -96,10 +104,22 @@ class ScreenCaptureManager(context: Context) {
         val scaled = if (width == bitmap.width && height == bitmap.height) bitmap
             else Bitmap.createScaledBitmap(bitmap, width, height, true)
         return try {
-            ByteArrayOutputStream().use { output ->
-                if (!scaled.compress(JPEG, frameMode.jpegQuality, output)) return null
-                Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            // A frame is published base64 inside an encrypted, base64 envelope
+            // (~1.8x the JPEG), and the broker drops the connection on a packet
+            // over 1 MB. A detailed 1920 px High frame at quality 80 can pass
+            // that, so it is re-encoded at the SAME resolution with a lower JPEG
+            // quality until it fits: High stays full-size and sharp.
+            var quality = frameMode.jpegQuality
+            var encoded: String
+            while (true) {
+                encoded = ByteArrayOutputStream().use { output ->
+                    if (!scaled.compress(JPEG, quality, output)) return null
+                    Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                }
+                if (encoded.length <= MAX_FRAME_BASE64 || quality <= MIN_FIT_QUALITY) break
+                quality -= 8
             }
+            encoded
         } catch (e: IOException) {
             android.util.Log.w("ScreenCaptureManager", "Remote view encoding failed", e)
             null
