@@ -16,8 +16,8 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 
 /** Bounded v2 session. Unsigned legacy input never enters this dispatcher. */
-/** Under EMQX's default max_packet_size (1 MB), with room for the MQTT header. */
-internal const val MAX_FRAME_BYTES = 900 * 1024
+/** Under EMQX's default max_packet_size (1 MiB), with room for the MQTT header. */
+internal const val MAX_FRAME_BYTES = 1_000_000
 
 class RemoteControl(private val context: Context, private val mqtt: MqttClientHelper,
     private val crypto: RemoteCrypto, private val code: () -> String?, private val capture: (Boolean, Boolean) -> Unit) {
@@ -37,10 +37,6 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
     private var download = 0L
     private var dropped = 0L
     private var high = false
-    // A high-quality frame came out bigger than the broker accepts: stay on low
-    // quality for the rest of this stream (the CMS re-sends "high" with every
-    // lease, so the request alone would switch straight back).
-    private var forceLow = false
     @Volatile private var rootCaptureAvailable = false
     private var active = false
     private var frameId = ""
@@ -103,7 +99,6 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             if (nextStream != stream) {
                 if (active) stop("replaced")
                 stream = nextStream; started = SystemClock.elapsedRealtime(); sequence = 0; upload = 0; download = 0; dropped = 0
-                forceLow = false
                 rateAt = started; rateUp = 0; rateDown = 0; upRate = 0; downRate = 0; appTx = -1; appRx = -1; appTxRate = -1; appRxRate = -1; frames.clear()
             }
             frameKey = nextKey
@@ -111,7 +106,7 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
             epoch = p.getLong("controller_epoch"); controller = p.optString("controller")
             deadline = SystemClock.elapsedRealtime() + (p.getLong("lease_until") - now).coerceIn(0, 30000)
             val wants = p.getInt("viewers") > 0 && deadline > SystemClock.elapsedRealtime()
-            high = p.optString("quality") == "high" && !forceLow
+            high = p.optString("quality") == "high"
             if (!wants) stop("last_viewer_left") else {
                 active = true
                 scope.launch(Dispatchers.Main) { capture(true, high) }
@@ -199,13 +194,13 @@ class RemoteControl(private val context: Context, private val mqtt: MqttClientHe
         val key = frameKey ?: return
         val bytes = crypto.seal(frame, key, stream).toString().toByteArray(Charsets.UTF_8)
         // EMQX closes the whole connection on a packet over its max_packet_size
-        // (1 MB by default) - the player then logs "Connection lost (32109)
-        // EOFException" and every remote-view session dropped MQTT over and
-        // over. The old cap was 2 MB. Oversized frames are skipped and the
-        // stream falls back to low quality instead.
+        // (1 MB by default): the player logged "Connection lost (32109)
+        // EOFException" again and again during remote view. The old cap was
+        // 2 MB. High frames are already encoded to fit (ScreenCaptureManager
+        // lowers the JPEG quality, never the resolution); one that still
+        // doesn't is skipped - a single frame, the stream keeps its quality.
         if (bytes.size > MAX_FRAME_BYTES) {
             dropped++
-            if (high) { forceLow = true; high = false }
             return
         }
         if (!mqtt.publishRemoteFrame("${code()}/remote", bytes)) dropped++ else upload += bytes.size
