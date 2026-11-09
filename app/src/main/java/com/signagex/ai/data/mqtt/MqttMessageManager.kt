@@ -135,6 +135,15 @@ class MqttMessageManager(val context: Context) {
             return
         }
         mPref.putString(PREF_DEVICE_PLAYLIST, payload)
+        // Remember which pairing this playlist belongs to, so a screen later paired to another
+        // organisation drops it instead of playing it there (see PlaylistOwner).
+        mPref.putString(
+            com.signagex.ai.data.state.PlaylistOwner.PREF_PLAYLIST_OWNER,
+            com.signagex.ai.data.state.PlaylistOwner.of(
+                mPref.getString(com.signagex.ai.data.repository.SharedPrefsHelper.PREF_DEVICE_CODE),
+                com.signagex.ai.data.state.PlaylistOwner.playerIdFromDetails(mPref.getString(PREF_DEVICE_DETAILS)),
+            ),
+        )
         // SGX-050: stamp "content change at" only when the playlist really differs.
         // The CMS re-pushes the same playlist on unrelated events, so stamping every
         // arrival would turn the CMS column into "last push received at".

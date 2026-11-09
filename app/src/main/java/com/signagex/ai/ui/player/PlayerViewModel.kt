@@ -36,6 +36,7 @@ import com.signagex.ai.data.settings.PlayerConfigRuntime
 import com.signagex.ai.data.settings.WorkingHours
 import com.signagex.ai.data.service.MqttClientService
 import com.signagex.ai.domain.PlayerModel
+import com.signagex.ai.data.state.PlaylistOwner
 import com.signagex.ai.domain.Setting
 import com.signagex.ai.domain.StopReason
 import com.signagex.ai.domain.model.campaign.Campaign
@@ -351,6 +352,8 @@ class PlayerViewModel @Inject constructor(
             return
         }
 
+        dropPlaylistOfPreviousPairing(data)
+
         // Outside working hours nothing plays; the playlist is picked up again when they open.
         closedState?.let { showOffHours(it, force = true); return }
 
@@ -415,6 +418,36 @@ class PlayerViewModel @Inject constructor(
                 _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
             }
         }
+    }
+
+    /**
+     * Clears a cached playlist that was received for a different pairing (another player code or
+     * CMS player record), e.g. a screen moved to a new organisation that has published nothing
+     * yet. Without this the screen kept looping the previous organisation's campaigns. The cache
+     * of the current pairing — including while offline — is never touched. See PlaylistOwner.
+     */
+    private fun dropPlaylistOfPreviousPairing(data: PlayerModel) {
+        val current = PlaylistOwner.of(data.player_code, data.data?.id)
+        val stored = mPref.getString(PlaylistOwner.PREF_PLAYLIST_OWNER)
+        if (PlaylistOwner.belongsElsewhere(stored, current)) {
+            Log.w(TAG, "cached playlist belongs to [$stored], screen is now [$current] — clearing it")
+            mPref.putString(PREF_DEVICE_PLAYLIST, "")
+            mPlaylist.clearCampaignList()
+            currentPlayingCampaignId = null
+            try {
+                campaignScheduler.unregisterAllCampaigns()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error unregistering campaigns of the previous pairing: ${e.message}", e)
+            }
+            logManager.addLog(
+                "player_logs",
+                "Cleared content cached for a previous pairing",
+                LogLevel.WARNING,
+                "",
+            )
+        }
+        // Older installs have no stamp yet: adopt the current pairing rather than guess.
+        if (stored != current) mPref.putString(PlaylistOwner.PREF_PLAYLIST_OWNER, current)
     }
 
     private fun startService() {
