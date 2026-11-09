@@ -439,7 +439,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    /** When we last opened an MQTT connection ourselves; see [com.signagex.ai.data.mqtt.MqttLossLog]. */
+    private var ownConnectStartedAt = 0L
+    private val connectionLossDeduper = com.signagex.ai.data.mqtt.MqttLossLog.Deduper()
+
     private fun createMqttConnection(topic: String) {
+        ownConnectStartedAt = android.os.SystemClock.elapsedRealtime()
         mqttClientHelper.connect(onConnected = {
             Log.i(TAG, "mqtt connection build successfully.")
             logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
@@ -448,7 +453,16 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             asyncScope.launch(IO) { com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper) }
         }, onConnectionLost = { cause ->
             Log.i(TAG, "Connection lost: $cause")
-            logManager.addLog("player_logs", "MQTT connection lost: $cause", com.signagex.ai.utils.LogLevel.ERROR, "")
+            val throwable = cause as? Throwable
+            val now = android.os.SystemClock.elapsedRealtime()
+            val message = com.signagex.ai.data.mqtt.MqttLossLog.message(throwable)
+            if (connectionLossDeduper.shouldLog(message, now)) {
+                val level = com.signagex.ai.data.mqtt.MqttLossLog.level(
+                    throwable,
+                    msSinceOwnConnect = if (ownConnectStartedAt > 0) now - ownConnectStartedAt else null,
+                )
+                logManager.addLog("player_logs", message, level, "")
+            }
         }, onMessageReceived = { topic_, message ->
             if (topic_ == "$topic/remote/v2/command") {
                 try { remoteControl.receive(JSONObject(message), false) } catch (_: Exception) {}
@@ -767,6 +781,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         remoteControl.stop("unpaired")
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
+        mPref.putString(com.signagex.ai.data.state.PlaylistOwner.PREF_PLAYLIST_OWNER, "")
         // SGX-050: the content timestamps describe a playlist this player no longer has;
         // keeping them would make a freshly re-paired player look already synced.
         playerStateStore.clear()
