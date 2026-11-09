@@ -70,8 +70,16 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - uses: android-actions/setup-android@v3
+      # The runner image already ships the Android SDK. android-actions/setup-android@v3
+      # replaced its sdkmanager with cmdline-tools 16.0, whose `--licenses` exits 1 on
+      # this image, so the release never reached the build. Accept the licenses with
+      # the preinstalled tools instead.
+      - name: Accept Android SDK licenses
         if: steps.check.outputs.release == 'true'
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "Android SDK: $SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Build production APK
         if: steps.check.outputs.release == 'true'
