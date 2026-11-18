@@ -69,6 +69,16 @@ class PlayerActivity : AppCompatActivity() {
     @javax.inject.Inject
     lateinit var nowPlayingReporter: com.signagex.ai.data.nowplaying.NowPlayingReporter
 
+    /** Kiosk campaigns: the schedule and page state (shared with MqttClientService). */
+    @javax.inject.Inject
+    lateinit var kioskManager: com.signagex.ai.data.kiosk.KioskCampaignManager
+
+    @javax.inject.Inject
+    lateinit var ttsEngine: com.signagex.ai.data.tts.PlayerTtsEngine
+
+    /** The kiosk page over signage, and the on-screen approval prompt. */
+    private var kioskSurface: com.signagex.ai.ui.kiosk.KioskSurface? = null
+
     private lateinit var frameLayout: FrameLayout
     private lateinit var windowManager: WindowManager
 
@@ -85,6 +95,14 @@ class PlayerActivity : AppCompatActivity() {
     private val REQUEST_CODE_CAPTURE_PERMISSION = 1001
 
     companion object {
+        /** Keys a kiosk page never gets (media transport, sent by remotes and HDMI-CEC). */
+        private val KIOSK_IGNORED_KEYS = setOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_RECORD,
+            KeyEvent.KEYCODE_HEADSETHOOK,
+        )
+
         /** Resolution threshold (px) at which the composition renderer is used instead of zone fragments.
          * Campaigns at exactly 625x625 use a different layout path (single CompositionFragment per zone). */
         private const val COMPOSITION_RESOLUTION_THRESHOLD = 625
@@ -153,14 +171,39 @@ class PlayerActivity : AppCompatActivity() {
                 finishAndRemoveTask()
             },
         )
-        onBackPressedDispatcher.addCallback(this) { exitConfirmationDialog.show() }
+        // While a kiosk campaign covers the screen, Back (a remote's, a keyboard's or remote
+        // view's) goes one screen back inside the kiosk instead of offering to exit.
+        onBackPressedDispatcher.addCallback(this) {
+            val intoKiosk = com.signagex.ai.data.kiosk.KioskCoverage.covering && kioskManager.requestBack()
+            if (!intoKiosk) exitConfirmationDialog.show()
+        }
+
+        kioskSurface = com.signagex.ai.ui.kiosk.KioskSurface(
+            layer = findViewById(R.id.kioskLayer),
+            approvalLayer = findViewById(R.id.kioskApprovalLayer),
+            kiosk = kioskManager,
+            tts = ttsEngine,
+        )
 
         playerViewModel = ViewModelProvider(this).get(PlayerViewModel::class.java)
+
+        // A Local API trigger set to play on top shows above the kiosk until it ends.
+        playerViewModel.kioskTriggerOnTop().observe(this) { onTop ->
+            kioskSurface?.setBlocked(com.signagex.ai.ui.kiosk.KioskSurface.BLOCK_TRIGGER, onTop == true)
+        }
 
         playerViewModel.uiObserver().observe(this) { uiState ->
             if (uiState !is ApplyRotation) {
                 com.signagex.ai.data.diagnostics.IncidentReporter.campaignId =
                     (uiState as? DisplayMedia)?.campaign?.campaign_id
+            }
+            // A stopped (licence/account) or never-paired player shows its own screen, and
+            // off-hours shows the closed screen: never a kiosk over them.
+            if (uiState !is ApplyRotation) {
+                kioskSurface?.setBlocked(
+                    com.signagex.ai.ui.kiosk.KioskSurface.BLOCK_SCREEN,
+                    uiState is ShowParingScreen || uiState is StoppedScreen || uiState is OffHoursScreen,
+                )
             }
             when (uiState) {
                 is ShowParingScreen -> displayFullScreenFragment(newInstance(uiState.message))
@@ -243,6 +286,8 @@ class PlayerActivity : AppCompatActivity() {
     private var locationPermissionPending = false
 
     override fun onDestroy() {
+        kioskSurface?.release()
+        kioskSurface = null
         exitConfirmationDialog.dismiss()
         consentWatchdog.removeCallbacksAndMessages(null)
         locationPermissionWatchdog.removeCallbacksAndMessages(null)
@@ -493,7 +538,9 @@ class PlayerActivity : AppCompatActivity() {
             MotionEvent.ACTION_UP -> {
                 val tapped = tapCandidate && event.eventTime - event.downTime < 600 && kotlin.math.abs(event.x - tapStartX) <= slop && kotlin.math.abs(event.y - tapStartY) <= slop
                 tapCandidate = false
-                if (tapped && playerViewModel.onTouch(event.x, event.y, frameLayout.width, frameLayout.height)) {
+                // Over a kiosk, touch regions would steal the kiosk's taps: they belong to the page.
+                if (tapped && !com.signagex.ai.data.kiosk.KioskCoverage.covering &&
+                    playerViewModel.onTouch(event.x, event.y, frameLayout.width, frameLayout.height)) {
                     // The child saw DOWN: cancel it before consuming the completed tap.
                     val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                     super.dispatchTouchEvent(cancel); cancel.recycle()
@@ -515,7 +562,16 @@ class PlayerActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!::playerViewModel.isInitialized) return super.dispatchKeyEvent(event)
 
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        // Media keys never reach a kiosk page. Some screens send them by themselves over HDMI-CEC:
+        // when the player starts speaking (read-aloud) the TV answers with "play" and never sends
+        // the release, so Android repeats MEDIA_PLAY_PAUSE ~20 times a second — and the page counts
+        // every key as customer activity, so its session never timed out (seen on the RK3588 box).
+        if (com.signagex.ai.data.kiosk.KioskCoverage.covering && event.keyCode in KIOSK_IGNORED_KEYS) return true
+
+        // A kiosk owns the keys while it shows: a barcode scanner types into the page, and key
+        // triggers must not swallow those characters.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            !com.signagex.ai.data.kiosk.KioskCoverage.covering) {
             val key = KeyEvent.keyCodeToString(event.keyCode)
                 .removePrefix("KEYCODE_")
                 .lowercase()

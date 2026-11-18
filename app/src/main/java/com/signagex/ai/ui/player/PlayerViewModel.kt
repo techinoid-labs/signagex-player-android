@@ -235,6 +235,40 @@ class PlayerViewModel @Inject constructor(
     }
 
 
+    /**
+     * True while a Local API trigger set to play on top is on screen over a kiosk campaign: the
+     * activity holds the kiosk back until it ends (emergency messages show above the kiosk).
+     */
+    private val _kioskTriggerOnTop = MutableLiveData(false)
+    fun kioskTriggerOnTop(): LiveData<Boolean> = _kioskTriggerOnTop
+    @Volatile private var kioskTriggerOnTop = false
+
+    private fun setKioskTriggerOnTop(value: Boolean) {
+        if (kioskTriggerOnTop == value) return
+        kioskTriggerOnTop = value
+        _kioskTriggerOnTop.postValue(value)
+    }
+
+    /**
+     * A kiosk campaign owns the screen while it shows: a trigger playing full screen ends (it would
+     * otherwise sit hidden underneath) and nothing queued follows. Triggers in one region of a
+     * campaign end too: the whole screen is the kiosk's.
+     */
+    private val kioskCoverageListener: (Boolean) -> Unit = { covering ->
+        if (covering && playingInteractivityId != null && !kioskTriggerOnTop) {
+            Log.i(TAG, "kiosk campaign started: ending trigger $playingInteractivityId")
+            interactivityEndJob?.cancel()
+            interactivityQueue.clear()
+            playingInteractivityId = null
+            playingActionIndex = 0
+            resumeNormalPlayback()
+        }
+    }
+
+    init {
+        com.signagex.ai.data.kiosk.KioskCoverage.addListener(kioskCoverageListener)
+    }
+
     fun uiObserver(): LiveData<UIManager> {
         return _uiManager
     }
@@ -247,6 +281,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        com.signagex.ai.data.kiosk.KioskCoverage.removeListener(kioskCoverageListener)
         configRuntime.stop()
         cancelDuration()
         cancelInteractivityTimeout()
@@ -788,6 +823,16 @@ class PlayerViewModel @Inject constructor(
      * `playqueue` interrupts only normal loop playback and queues behind anything triggered.
      */
     fun playOnDemand(campaignId: String, repeat: Int, mode: String) {
+        if (com.signagex.ai.data.kiosk.KioskCoverage.covering) {
+            // It would play hidden under the kiosk: say so instead.
+            logManager.addLog(
+                "player_logs",
+                "On-demand $campaignId not played: a kiosk campaign is showing on this screen",
+                LogLevel.WARNING,
+                "",
+            )
+            return
+        }
         if (closedState != null) {
             Log.i(TAG, "on-demand $campaignId ignored — outside working hours")
             return
@@ -1092,6 +1137,21 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun activate(item: Interactivity, source: String) {
+        // A kiosk campaign owns the screen while it shows: no trigger plays (taps and keys on the
+        // kiosk belong to the kiosk), except a Local API trigger set to play on top, which shows
+        // above it. Someone asked explicitly (Run now, Local API): say why nothing happened;
+        // touches, keys and timers stay silent (a kiosk session is full of taps).
+        if (com.signagex.ai.data.kiosk.KioskCoverage.covering && !(source == SOURCE_LOCAL_API && item.playOnTop)) {
+            if (source == SOURCE_ON_DEMAND || source == SOURCE_LOCAL_API) {
+                logManager.addLog(
+                    "player_logs",
+                    "Trigger '${item.name ?: item.id}' not played: a kiosk campaign is showing on this screen",
+                    LogLevel.WARNING,
+                    "",
+                )
+            }
+            return
+        }
         val trigger = interactivityStore.primaryTrigger(item) ?: run {
             Log.w(TAG, "'${item.name}' has no trigger")
             return
@@ -1154,6 +1214,10 @@ class PlayerViewModel @Inject constructor(
 
         playingInteractivityId = item.id
         playingActionIndex = actionIndex
+        if (com.signagex.ai.data.kiosk.KioskCoverage.covering && item.playOnTop && source == SOURCE_LOCAL_API) {
+            Log.i(TAG, "'${item.name}' plays on top of the kiosk campaign")
+            setKioskTriggerOnTop(true)
+        }
         _uiManager.postValue(
             UIManager.DisplayMedia(
                 campaign,
@@ -1198,6 +1262,7 @@ class PlayerViewModel @Inject constructor(
         }
 
         playingInteractivityId = null
+        setKioskTriggerOnTop(false)
         playingActionIndex = 0
         if (drainInteractivityQueue()) return
         // Back to the loop. The interactivity_timeout window is armed by the last touch or key
@@ -1211,6 +1276,7 @@ class PlayerViewModel @Inject constructor(
         interactivityScheduler.cancelIdleTimeout()
         interactivityQueue.clear()
         playingInteractivityId = null
+        setKioskTriggerOnTop(false)
         resumeNormalPlayback()
     }
 
@@ -1317,6 +1383,7 @@ class PlayerViewModel @Inject constructor(
         interactivityEndJob = null
         interactivityQueue.clear()
         playingInteractivityId = null
+        setKioskTriggerOnTop(false)
         playingActionIndex = 0
         interactivityScheduler.cancelIdleTimeout()
     }

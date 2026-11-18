@@ -97,6 +97,11 @@ class ContentProofOfPlayPublisher @Inject constructor(
     }
 
     private fun recordPlay(tracker: ContentPlayTracker, status: String) {
+        // Signage under a kiosk campaign is not seen by anyone: not a play.
+        if (com.signagex.ai.data.kiosk.KioskCoverage.coveredDuring(tracker.startTimeMs)) {
+            Log.d(TAG, "${tracker.mediaItem.id} was covered by a kiosk campaign — not reported")
+            return
+        }
         // Contract §2: only media items carrying an `item_id` are library content. Anything else
         // (web apps, compositions, text) would come back as "Content not found".
         val contentId = tracker.mediaItem.item_id?.takeIf { it.isNotBlank() }
