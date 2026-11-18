@@ -47,6 +47,8 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         topic: String,
     ) {
         initialRetryCount = 0
+        // A retry still pending from an earlier connect would run alongside this one.
+        retryHandler.removeCallbacksAndMessages(null)
         connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
     }
 
@@ -171,7 +173,14 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                             connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
                         }, delayMs)
                     } else {
-                        Log.e(TAG, "Exhausted all $maxInitialRetries initial connection retries")
+                        // Never give up: a screen that boots before its network (or broker) is up
+                        // would otherwise stay without MQTT — no CMS commands, no kiosk schedule —
+                        // until someone restarts the app. Keep trying once a minute.
+                        Log.e(TAG, "Exhausted all $maxInitialRetries initial connection retries; retrying every 60s")
+                        retryHandler.postDelayed({
+                            Log.i(TAG, "Retrying initial connection (every 60s after $maxInitialRetries attempts)...")
+                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                        }, 60_000L)
                     }
                 }
             })

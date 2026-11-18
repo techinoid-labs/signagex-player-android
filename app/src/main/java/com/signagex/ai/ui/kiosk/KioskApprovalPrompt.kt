@@ -134,24 +134,24 @@ class KioskApprovalPrompt(
         text = label
         isAllCaps = false
         isEnabled = enabled
+        // Focusable for D-pad / keyboard only: focusable in touch mode would make the first tap
+        // on a button merely focus it, so Decline needed two taps.
         isFocusable = true
-        isFocusableInTouchMode = true
+        isFocusableInTouchMode = false
         setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f * scale)
         setTypeface(typeface, Typeface.BOLD)
         setTextColor(if (primary) Color.WHITE else INK)
-        background = GradientDrawable().apply {
+        fun look(focused: Boolean) = GradientDrawable().apply {
             cornerRadius = 12f * scale
-            if (primary) setColor(if (enabled) VIOLET else 0xFFC4B5FD.toInt())
-            else {
-                setColor(Color.WHITE)
-                setStroke((2 * scale).toInt(), 0xFFD1D5DB.toInt())
-            }
+            setColor(if (primary) (if (enabled) VIOLET else 0xFFC4B5FD.toInt()) else Color.WHITE)
+            // A visible focus ring for D-pad and keyboard users, inside the button's own bounds.
+            setStroke(
+                ((if (focused) 4 else 2) * scale).toInt(),
+                if (focused) INK else if (primary) Color.TRANSPARENT else 0xFFD1D5DB.toInt(),
+            )
         }
-        // A visible focus ring for D-pad users.
-        setOnFocusChangeListener { v, focused ->
-            v.scaleX = if (focused) 1.04f else 1f
-            v.scaleY = v.scaleX
-        }
+        background = look(false)
+        setOnFocusChangeListener { v, focused -> v.background = look(focused) }
     }
 
     private fun answer(a: KioskApproval, approve: Boolean) {
