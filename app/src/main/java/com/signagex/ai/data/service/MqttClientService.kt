@@ -91,6 +91,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     lateinit var pluginRunner: com.signagex.ai.data.appsdk.PluginRunner
 
     @Inject
+    lateinit var kioskManager: com.signagex.ai.data.kiosk.KioskCampaignManager
+
+    @Inject
     lateinit var logManager: LogQueueManager
 
     @Inject
@@ -260,6 +263,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         // the last plugin list starts again now (MQTT re-delivers it once connected).
         com.signagex.ai.data.restriction.RestrictionEngine.attributeSource = { appSdkController.attributeValues() }
         pluginRunner.restore()
+        // Kiosk campaigns: the cached schedule runs now, before MQTT reconnects.
+        kioskManager.restore()
         registerPlayerStateReceiver()
         registerContentAppliedReceiver()
         createSession()
@@ -475,6 +480,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 } catch (e: Exception) {
                     Log.e(TAG, "Unreadable player plugin list", e)
                 }
+            } else if (topic_ == "$topic/kiosk") {
+                // Kiosk campaigns: the whole lineup for this screen, retained (KioskCampaignManager).
+                kioskManager.handleMessage(message)
             } else if (topic_ == "$topic/attrs") {
                 try {
                     val json = JSONObject(message)
@@ -572,6 +580,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             // differs from what the CMS last saw.
             refreshLocationFallback(topic)
             publishPlayerInformation(topic)
+            kioskManager.start(topic)
             // SGX-026: Start periodic tasks HERE — only after we have a confirmed valid player code.
             // This is the guaranteed post-session-creation point, avoiding the race with onStartCommand().
             startLogSendingTimerCoroutine(topic, 10_000L)

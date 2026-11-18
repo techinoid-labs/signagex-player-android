@@ -37,6 +37,16 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     private var durationJob: Job? = null
     private lateinit var mPlayerView: PlayerView
 
+    /**
+     * Signage video pauses (and goes quiet) while a kiosk campaign covers the screen, and carries
+     * on where it was when the kiosk leaves.
+     */
+    private val kioskListener: (Boolean) -> Unit = { covering ->
+        if (::mExoPlayer.isInitialized && !isReleased) {
+            if (covering) mExoPlayer.pause() else mExoPlayer.play()
+        }
+    }
+
     @UnstableApi
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
@@ -82,10 +92,12 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         super.onResume()
         isReleased = false
         createPlayer()
+        com.signagex.ai.data.kiosk.KioskCoverage.addListener(kioskListener)
     }
 
     override fun onStop() {
         super.onStop()
+        com.signagex.ai.data.kiosk.KioskCoverage.removeListener(kioskListener)
         releasePlayer()
         cancelDuration()
     }
@@ -106,7 +118,8 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
             mExoPlayer.addListener(this)
 
             mExoPlayer.prepare()
-            mExoPlayer.play()
+            // Under a kiosk campaign it waits, ready, until the kiosk leaves.
+            if (!com.signagex.ai.data.kiosk.KioskCoverage.covering) mExoPlayer.play()
 
             mediaData.settings?.volume?.let { setVolumeForExoPlayer(it) }
         }

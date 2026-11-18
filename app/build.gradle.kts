@@ -12,6 +12,8 @@ val localApiPort: String = localProperties.getProperty("local.api.port") ?: "300
 val localMqttPort: String = localProperties.getProperty("local.mqtt.port") ?: "1883"
 // Optional full broker URL for the local flavor (e.g. a shared dev broker like
 // ws://signagexai.com:8083/mqtt) when no broker runs on the developer machine.
+// Kiosk campaigns open the frontend's /kiosk-play page; on a local build that is the dev frontend.
+val localFrontendUrl: String = localProperties.getProperty("local.frontend.url") ?: "http://$localApiHost:3000"
 val localMqttUrl: String = localProperties.getProperty("local.mqtt.url") ?: "tcp://$localApiHost:$localMqttPort"
 
 plugins {
@@ -48,17 +50,20 @@ android {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://api.signagex.ai/v1/\"")
             buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
+            buildConfigField("String", "KIOSK_FRONTEND_URL", "\"https://app.signagex.ai\"")
         }
         create("staging") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"https://stage.signagexai.com/v1/\"")
             buildConfigField("String", "MQTT_BROKER_URL", "\"wss://api.signagex.ai/mqtt\"")
+            buildConfigField("String", "KIOSK_FRONTEND_URL", "\"https://stage.signagexai.com\"")
         }
 
         create("local") {
             dimension = "environment"
             buildConfigField("String", "BASE_URL", "\"http://$localApiHost:$localApiPort/v1/\"")
             buildConfigField("String", "MQTT_BROKER_URL", "\"$localMqttUrl\"")
+            buildConfigField("String", "KIOSK_FRONTEND_URL", "\"$localFrontendUrl\"")
         }
     }
 
