@@ -2,6 +2,7 @@ package com.signagex.ai.domain.model.common
 
 import com.signagex.ai.adslot.model.AdSlotPayload
 import com.signagex.ai.domain.model.campaign.CampaignZone
+import com.signagex.ai.domain.model.campaign.Resolution
 import com.signagex.ai.domain.model.campaign.Restriction
 import java.io.Serializable
 
@@ -46,6 +47,8 @@ data class MediaItem(
     val item_id: String? = null,
     val content_media_type: String? = null,
     val ad_slot: AdSlotPayload? = null,
+    /** For a nested campaign item: the space its [zones] are stored in. See ZoneCanvas. */
+    val canvas: Resolution? = null,
 ) : Serializable
 
 data class Settings(
@@ -59,7 +62,11 @@ data class Settings(
      */
     val transition: String? = null,
     val ratio: String? = null,
-    val volume: Int,
+    /**
+     * Null when the CMS set no volume for the item. It used to be a non-null Int, so Gson
+     * left it 0 and the video played muted; unset now plays at full volume, as on Linux.
+     */
+    val volume: Int? = null,
     val loop: Boolean = false,
     val other_media_default_volume: Int,
     val is_paused: Boolean,

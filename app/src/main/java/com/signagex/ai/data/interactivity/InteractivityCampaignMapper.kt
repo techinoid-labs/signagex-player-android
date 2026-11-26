@@ -157,7 +157,7 @@ object InteractivityCampaignMapper {
             for (media in zone.mediaItems) {
                 val settings = media.settings ?: continue
                 media.settings = settings.copy(
-                    volume = settings.volume.takeIf { it > 0 } ?: trigger.volume,
+                    volume = settings.volume?.takeIf { it > 0 } ?: trigger.volume,
                     other_media_default_volume = settings.other_media_default_volume
                         .takeIf { it > 0 } ?: trigger.otherVolume,
                 )

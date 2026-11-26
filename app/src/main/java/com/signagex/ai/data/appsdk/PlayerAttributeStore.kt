@@ -71,6 +71,17 @@ class PlayerAttributeStore @Inject constructor(context: Context) {
         return changed
     }
 
+    /**
+     * Forgets every attribute. Used when the screen is unpaired or transferred: what the old
+     * organisation's plugins and CMS wrote must not answer the new owner's restrictions.
+     */
+    fun clear() {
+        synchronized(lock) {
+            entries.clear()
+            prefs.edit().remove(KEY_ENTRIES).apply()
+        }
+    }
+
     private fun load() {
         val raw = prefs.getString(KEY_ENTRIES, null) ?: return
         try {

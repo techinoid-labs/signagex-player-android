@@ -65,7 +65,9 @@ object DownloadHelper {
                             media.settings?.remoteSrc ?: media.mediaUrl
                         }
                         media.mediaType == FragmentFactory.WEB_APP_INSTANCE -> {
-                            media.mediaUrl?.let { "$it/download" }
+                            // Before the query string: the URL carries `?v=<version>`, and
+                            // appending after it put "/download" inside the version value.
+                            media.mediaUrl?.let { android.net.Uri.parse(it).buildUpon().appendPath("download").build().toString() }
                         }
                         else -> {
                             media.mediaUrl

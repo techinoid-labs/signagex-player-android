@@ -133,6 +133,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     private val CHANNEL_ID = "ForegroundServiceChannel"
 
     companion object {
+        /** A retained reboot this soon after start is a replay, not a new request. */
+        private const val RETAINED_REBOOT_GRACE_MS = 5 * 60_000L
+
+        /** How often the `online` status is repeated while connected. */
+        private const val PRESENCE_BEAT_MS = 4 * 60_000L
+
         /** Data savings mode: how often queued logs are uploaded. */
         private const val DATA_SAVING_LOG_INTERVAL_MS = 15 * 60_000L
         /** First auto-update check, once the session has settled. */
@@ -262,6 +268,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         // Player plugins: `player_attribute` restrictions read this screen's attributes, and
         // the last plugin list starts again now (MQTT re-delivers it once connected).
         com.signagex.ai.data.restriction.RestrictionEngine.attributeSource = { appSdkController.attributeValues() }
+        com.signagex.ai.data.restriction.RestrictionEngine.locationSource = { appSdkController.currentCoordinates() }
         pluginRunner.restore()
         // Kiosk campaigns: the cached schedule runs now, before MQTT reconnects.
         kioskManager.restore()
@@ -539,6 +546,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             is MqttMessageManager.MqttInstantAction.StartRemoteView -> startRemoveView()
             is MqttMessageManager.MqttInstantAction.StopRemoteView -> stopRemoteView()
             is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer()
+            is MqttMessageManager.MqttInstantAction.Reboot -> rebootFromCms(actionType.retained)
+            is MqttMessageManager.MqttInstantAction.SendLogs -> uploadDiagnosticLog()
             is MqttMessageManager.MqttInstantAction.CaptureProofScreenshot ->
                 proofScreenshotManager.captureOnRequest(actionType.requestId, actionType.campaignId)
             is MqttMessageManager.MqttInstantAction.ProofScreenshotSchedule ->
@@ -586,6 +595,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             startLogSendingTimerCoroutine(topic, 10_000L)
             startSendingResourceUsagePeriodically(topic)
             startContentSyncLoop(topic)
+            startPresenceBeat()
             startAppUpdateLoop()
         }, onFailed = {
             Log.d(TAG, "Failed to subscribe to topic: $topic")
@@ -786,11 +796,83 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     }
 
 
+    /** When this service started, to tell a replayed (retained) reboot from a fresh one. */
+    private val serviceStartedAt = android.os.SystemClock.elapsedRealtime()
+
+    /**
+     * CMS "Reboot Player" (`action_reboot`). Logs first, like the Linux player, then reboots
+     * through root; without root the device cannot reboot, so the player app restarts instead
+     * and says so (it used to do nothing at all, silently).
+     *
+     * The command is retained on the broker, so it is delivered again when the player comes
+     * back. A retained copy that arrives soon after start is the reboot just carried out, or
+     * one sent while the screen was off; acting on it would reboot in a loop.
+     */
+    private fun rebootFromCms(retained: Boolean) {
+        val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
+        if (retained && android.os.SystemClock.elapsedRealtime() - serviceStartedAt < RETAINED_REBOOT_GRACE_MS) {
+            Log.i(TAG, "ignoring the broker's retained reboot right after start")
+            return
+        }
+        asyncScope.launch {
+            publishPlayerLog(topic, "Action Reboot", com.signagex.ai.utils.LogLevel.INFO)
+            delay(1_500)
+            if (com.signagex.ai.data.PlayerSettings.rebootPlayer()) return@launch
+            publishPlayerLog(
+                topic,
+                "Reboot: this device has no root access, restarting the player app instead",
+                com.signagex.ai.utils.LogLevel.WARNING,
+            )
+            delay(1_500)
+            com.signagex.ai.data.settings.PlayerConfigRuntime.restartApp(application)
+        }
+    }
+
+    /** CMS "Request debug log" (`action_send_logs`): upload the log, then say how it went. */
+    private fun uploadDiagnosticLog() {
+        val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
+        asyncScope.launch {
+            val mac = runCatching {
+                JSONObject(mPref.getString(PREF_DEVICE_DETAILS).orEmpty())
+                    .optJSONObject("data")?.optString("macAddress")
+            }.getOrNull().orEmpty()
+            val result = com.signagex.ai.data.diagnostics.DiagnosticLogUploader.upload(topic, mac)
+            if (result.ok) {
+                publishPlayerLog(topic, "Diagnostic log uploaded", com.signagex.ai.utils.LogLevel.INFO)
+            } else {
+                publishPlayerLog(topic, "Diagnostic upload failed: ${result.message}", com.signagex.ai.utils.LogLevel.ERROR)
+            }
+        }
+    }
+
+    /** One `player_logs` line, published now rather than queued. */
+    private fun publishPlayerLog(topic: String, message: String, level: com.signagex.ai.utils.LogLevel) {
+        sendLogToMqtt(
+            topic,
+            com.signagex.ai.utils.LogEntry(
+                action = "player_logs",
+                log = message,
+                name = "Player ${android.os.Build.MODEL}",
+                type = level,
+                date_time = logManager.getCurrentDateTime(),
+                sender = "android",
+            ),
+        )
+    }
+
     private fun deletePlayer() {
         remoteControl.stop("unpaired")
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
         mPref.putString(com.signagex.ai.data.state.PlaylistOwner.PREF_PLAYLIST_OWNER, "")
+        // The old owner's triggers, plugins and attributes go too: a transfer re-pairs this
+        // screen as a new player in another organisation, and its Local API / key / timed
+        // triggers and plugin readings must not carry over (the Linux player clears them too).
+        mPref.putString(SharedPrefsHelper.PREF_DEVICE_INTERACTIVITY, "")
+        LocalBroadcastManager.getInstance(application)
+            .sendBroadcast(android.content.Intent(com.signagex.ai.data.mqtt.MqttMessageManager.INTERACTIVITY_RECEIVED))
+        runCatching { pluginRunner.clearAll() }.onFailure { Log.e(TAG, "clearing plugins failed", it) }
+        runCatching { appSdkController.clearAttributes() }.onFailure { Log.e(TAG, "clearing attributes failed", it) }
         // SGX-050: the content timestamps describe a playlist this player no longer has;
         // keeping them would make a freshly re-paired player look already synced.
         playerStateStore.clear()
@@ -824,6 +906,30 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
      * a push the screen missed. The re-send is marked `resend: true`, and MqttMessageManager
      * ignores it when the playlist is unchanged, so playback is not restarted.
      */
+    private var presenceJob: Job? = null
+
+    /**
+     * Repeats the retained `online` status while connected, as the Linux player does. It was
+     * sent once per connection, so a CMS that missed that one message (it was restarting, or
+     * the write failed) showed the screen offline for as long as the connection lasted. The
+     * topic is read each time: a re-pair changes it.
+     */
+    private fun startPresenceBeat() {
+        if (presenceJob?.isActive == true) return
+        presenceJob = asyncScope.launch {
+            while (isActive) {
+                delay(PRESENCE_BEAT_MS)
+                val topic = mPref.getString(PREF_DEVICE_CODE)
+                if (topic.isNullOrBlank() || !mqttClientHelper.isConnected()) continue
+                try {
+                    mqttClientHelper.publish("$topic/player_status", JSONObject().put("status", "online").toString())
+                } catch (e: Exception) {
+                    Log.w(TAG, "presence beat failed: ${e.message}")
+                }
+            }
+        }
+    }
+
     private fun startContentSyncLoop(topic: String) {
         if (contentSyncJob?.isActive == true) return
         contentSyncJob = asyncScope.launch {

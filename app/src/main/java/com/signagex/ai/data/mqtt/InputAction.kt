@@ -9,6 +9,9 @@ enum class InputAction(val command: String?) {
     SEND_TEXT(null), SCROLL(null),
 
     ACTION_REBOOT("reboot"), ACTION_DELETE(null),
+
+    /** CMS Events tab "Request debug log": upload this player's log. */
+    ACTION_SEND_LOGS(null),
     ACTION_SETUP_PLAYER(null),
 
     /** CMS "Run now" for an on-demand interactivity. Carries `data.interactivity_id`. */

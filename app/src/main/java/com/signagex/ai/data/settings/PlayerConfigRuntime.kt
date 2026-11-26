@@ -161,13 +161,7 @@ class PlayerConfigRuntime(
     /** Without root the device cannot reboot; restarting the player is the next best thing. */
     private fun restartApp() {
         Log.i(TAG, "no root — restarting the player app instead")
-        val intent = Intent(context, LandingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val flags = PendingIntent.FLAG_CANCEL_CURRENT or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        val pending = PendingIntent.getActivity(context, RESTART_REQUEST_CODE, intent, flags)
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarm.set(AlarmManager.RTC, System.currentTimeMillis() + 2_000L, pending)
-        android.os.Process.killProcess(android.os.Process.myPid())
+        restartApp(context)
     }
 
     private suspend fun checkDownloadWindow() {
@@ -187,6 +181,17 @@ class PlayerConfigRuntime(
         private const val PREFS = "signagex.player.config.runtime"
         private const val KEY_LAST_REBOOT = "last_scheduled_reboot"
         private const val RESTART_REQUEST_CODE = 4711
+
+        /** Restarts the player app in about two seconds (the CMS reboot without root, too). */
+        fun restartApp(context: Context) {
+            val intent = Intent(context, LandingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val flags = PendingIntent.FLAG_CANCEL_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pending = PendingIntent.getActivity(context, RESTART_REQUEST_CODE, intent, flags)
+            val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            alarm.set(AlarmManager.RTC, System.currentTimeMillis() + 2_000L, pending)
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
         /** Distinct from every real level and from null ("leave the device alone"). */
         private const val UNSET = Int.MIN_VALUE
 

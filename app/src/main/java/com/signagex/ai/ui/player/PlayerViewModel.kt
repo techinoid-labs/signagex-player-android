@@ -352,6 +352,7 @@ class PlayerViewModel @Inject constructor(
             tags = data.data?.tags,
             name = data.data?.name ?: data.player_name,
             os = data.data?.osversion ?: data.platform,
+            locationName = data.data?.locationName ?: data.settings?.manual_location?.name,
         )
 
         // Handled before the settings block on purpose: a stop response carries `settings: {}`,
@@ -508,21 +509,13 @@ class PlayerViewModel @Inject constructor(
 
         Log.i(TAG, "verifyWebAppUpdates: silently re-downloading ${mediaList.size} web-app(s)")
 
-        // Delete old files and re-download silently — no DownloadScreen
-        for (media in mediaList) {
-            val filePath =
-                File(FileUtils.getFilePath(media, application))
-            if (filePath.exists()) {
-                filePath.delete()
-                Log.d(TAG, "Deleted cached webapp for refresh: ${filePath.name}")
-            }
-        }
-
-        // Enqueue downloads silently in background — no UI interruption
+        // Re-download silently, no DownloadScreen. The cached copy is NOT deleted first: the
+        // new one replaces it only once complete, so a failed download (offline, server
+        // error) keeps the previous version playing instead of leaving the zone empty.
         viewModelScope.launch {
             try {
                 com.signagex.ai.data.downloader.DownloadManagerHelper.enqueueDownloads(
-                    application, mediaList
+                    application, mediaList, refresh = true,
                 ) { completed, total ->
                     Log.d(TAG, "Background webapp download: $completed/$total")
                 }
@@ -966,6 +959,7 @@ class PlayerViewModel @Inject constructor(
             tags = data.data?.tags,
             name = data.data?.name ?: data.player_name,
             os = data.data?.osversion ?: data.platform,
+            locationName = data.data?.locationName ?: data.settings?.manual_location?.name,
         )
         applyConfig(data.settings)
         // The no-content screen reads the logo and "hide helpful messages" when it is created.

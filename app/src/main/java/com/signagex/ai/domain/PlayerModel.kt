@@ -66,6 +66,8 @@ data class PlayerDetails(
     val name: String? = null,
     val tags: List<String>? = null,
     val osversion: String? = null,
+    /** The location name set on this screen in the CMS, for `location` restrictions. */
+    val locationName: String? = null,
     /** IANA id the CMS holds for this screen. Null when the operator never set one. */
     val timezone: String? = null,
 ) : Serializable
@@ -99,7 +101,15 @@ data class Setting(
     val content_update_interval: ContentUpdateInterval? = null,
     /** Bumped by the backend on every save; echoed back in `settings_applied`. */
     val configuration_revision: Int? = null,
+    /** A location typed in by hand in the CMS: `{name, latitude, longitude}`. */
+    val manual_location: ManualLocation? = null,
 )
+
+data class ManualLocation(
+    val name: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+) : Serializable
 
 /**
  * One time range. [days] is a Sunday-first string of seven 0/1 flags ("0111110" is Monday to

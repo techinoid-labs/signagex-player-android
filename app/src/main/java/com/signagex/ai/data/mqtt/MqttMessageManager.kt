@@ -31,6 +31,9 @@ class MqttMessageManager(val context: Context) {
         /** Broadcast when a fresh `create_interactivity` payload has been cached. */
         const val INTERACTIVITY_RECEIVED = "com.signagex.INTERACTIVITY_RECEIVED"
 
+        /** Added by MqttClientHelper to an `action_reboot` the broker replayed (retained). */
+        const val RETAINED_FLAG = "_retained"
+
         /** A remote `send_text` that is really a key trigger. Carries [EXTRA_KEY]. */
         const val REMOTE_KEY_PRESS = "com.signagex.REMOTE_KEY_PRESS"
         const val EXTRA_KEY = "key"
@@ -271,6 +274,10 @@ class MqttMessageManager(val context: Context) {
                 START_REMOTE_VIEW -> return MqttInstantAction.StartRemoteView
                 STOP_REMOTE_VIEW -> return MqttInstantAction.StopRemoteView
                 ACTION_DELETE -> return MqttInstantAction.DeletePlayer
+                InputAction.ACTION_REBOOT -> return MqttInstantAction.Reboot(
+                    retained = jsonObject.optBoolean(RETAINED_FLAG, false),
+                )
+                InputAction.ACTION_SEND_LOGS -> return MqttInstantAction.SendLogs
                 ACTION_SETUP_PLAYER -> {
                     setupPlayer(jsonObject.toString())
                     return MqttInstantAction.NoActionRequired
@@ -380,6 +387,10 @@ class MqttMessageManager(val context: Context) {
         data object StopRemoteView : MqttInstantAction()
         data object NoActionRequired : MqttInstantAction()
         data object DeletePlayer : MqttInstantAction()
+
+        /** `action_reboot`. [retained] is true for a copy the broker replayed on reconnect. */
+        data class Reboot(val retained: Boolean) : MqttInstantAction()
+        data object SendLogs : MqttInstantAction()
         data class CaptureProofScreenshot(val requestId: String?, val campaignId: String?) : MqttInstantAction()
         data class ProofScreenshotSchedule(
             val intervalMinutes: Int,

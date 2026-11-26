@@ -249,6 +249,10 @@ class AppSdkController @Inject constructor(
         return ipGeolocation.cached()?.copy(source = SRC_IP)
     }
 
+    /** This screen's best-known coordinates, for `location` restrictions. Null when unknown. */
+    fun currentCoordinates(): Pair<Double, Double>? =
+        runCatching { resolveLocation() }.getOrNull()?.let { it.latitude to it.longitude }
+
     /** Latitude/longitude from the `settings` block of the stored `player/connection` response. */
     private fun cmsLocation(): LocationFix? {
         val settings = mPref.getString(SharedPrefsHelper.PREF_DEVICE_DETAILS)
@@ -304,6 +308,23 @@ class AppSdkController @Inject constructor(
      */
     /** Every stored attribute, for the Local API's `GET /attribute`. */
     fun attributeValues(): Map<String, Any> = attributeStore.values()
+
+    /**
+     * A catalogue plugin's `SignageXPlugin.setAttributes` (plugin contract §2): stored with the
+     * plugin as the source, pushed to open web apps and reported to the CMS under the plugin's
+     * instance id, so its Plugins tab and the "late plugin" health check see it.
+     */
+    fun setPluginAttributes(instanceId: String, attrs: JSONObject) {
+        val changes = LinkedHashMap<String, Any?>()
+        for (key in attrs.keys()) changes[key] = PlayerAttributeStore.fromJson(attrs.opt(key))
+        val changed = attributeStore.put(changes, source = instanceId)
+        if (changed.isEmpty()) return
+        pushAttributes(changed, except = null)
+        reportAttributes(instanceId, changed)
+    }
+
+    /** Forgets every stored attribute (unpair / transfer). */
+    fun clearAttributes() = attributeStore.clear()
 
     /**
      * `update_player_attributes` on `<player_code>/attrs` (plugin contract §1b): the backend's

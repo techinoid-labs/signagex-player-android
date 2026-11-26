@@ -130,6 +130,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     try {
                         val json = JSONObject(msgStr)
                         if (json.optString("action") == "android_ota_v1" && message?.isRetained == true) return
+                        // The CMS publishes action_reboot retained, so the broker hands it over
+                        // again after the reboot it caused. Mark it; the service decides.
+                        if (json.optString("action") == "action_reboot" && message?.isRetained == true) {
+                            onMessageReceived(topic!!, json.put(com.signagex.ai.data.mqtt.MqttMessageManager.RETAINED_FLAG, true).toString())
+                            return
+                        }
                         if (json.optString("sender") == "android") {
                             Log.d(TAG, "Ignoring self-published message on topic: $topic")
                             return

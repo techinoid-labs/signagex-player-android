@@ -491,9 +491,20 @@ class PlayerActivity : AppCompatActivity() {
                 loadCompositionFragment(zone, layout.id)
             }
         } else {
+            // Zones are stored in the layout's canvas; `resolution` is landscape-shaped even for
+            // portrait layouts, which pushed their zones aside and off the bottom of the screen.
+            val zoneCanvas = com.signagex.ai.playlist.ZoneCanvas.resolve(
+                campaign.canvas, campaign.resolution, campaign.zones,
+            )
+            Log.d(
+                "PlayerActivity",
+                "campaign ${campaign.campaign_id}: zones scaled from ${zoneCanvas.width}x${zoneCanvas.height} " +
+                    "(canvas=${campaign.canvas?.let { "${it.width}x${it.height}" }}, " +
+                    "resolution=${campaign.resolution.width}x${campaign.resolution.height})",
+            )
             for (index in campaign.zones.indices) {
                 val zone = campaign.zones[index]
-                val layout = createLayout(zone, campaign.resolution, frameLayout)
+                val layout = createLayout(zone, zoneCanvas, frameLayout)
 
                 frameLayout.addView(layout)
                 loadZoneFragment(

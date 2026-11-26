@@ -142,6 +142,9 @@ class KioskSurface(
         view.isHorizontalScrollBarEnabled = false
         with(view.settings) {
             javaScriptEnabled = true
+            // Pages render at the size they were designed and previewed at. Android WebView
+            // otherwise scales all text by the box's system font size (0.85 on "Small").
+            textZoom = 100
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             loadWithOverviewMode = true

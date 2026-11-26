@@ -124,18 +124,75 @@ object ZoneManager {
         )
         // Display.getMetrics excludes system bars even when the player is immersive.
         // Scale against the measured playback container, including on the first layout.
-        container.doOnLayout {
-            val widthScale = container.width.toFloat() / campaignRes.width
-            val heightScale = container.height.toFloat() / campaignRes.height
+        val place: (Int, Int) -> Unit = { width, height ->
+            val widthScale = width.toFloat() / campaignRes.width
+            val heightScale = height.toFloat() / campaignRes.height
             layout.layoutParams = FrameLayout.LayoutParams(
                 (zone.width * widthScale).roundToInt(),
                 (zone.height * heightScale).roundToInt()
             )
             layout.x = (zone.x * widthScale).roundToInt().toFloat()
             layout.y = (zone.y * heightScale).roundToInt().toFloat()
-            Log.d(TAG, "Playback container=${container.width}x${container.height}, zone=${layout.layoutParams.width}x${layout.layoutParams.height}")
+            Log.d(TAG, "Playback container=${width}x${height}, zone=${layout.layoutParams.width}x${layout.layoutParams.height}")
         }
+        container.doOnLayout { place(container.width, container.height) }
+        followContainerSize(layout, container, place)
         return layout
+    }
+
+    /**
+     * Places [nZone] inside a container of [containerWidthPx] x [containerHeightPx], with the
+     * same proportional maths as [nestedFrameLayout]. Used again whenever the container changes
+     * size (see [followContainerSize]).
+     */
+    fun placeNestedZone(
+        view: View,
+        nZone: CampaignZone,
+        containerWidthPx: Int,
+        containerHeightPx: Int,
+        nestedCampaignWidth: Int,
+        nestedCampaignHeight: Int,
+    ) {
+        val widthScale = containerWidthPx.toFloat() / nestedCampaignWidth.coerceAtLeast(1)
+        val heightScale = containerHeightPx.toFloat() / nestedCampaignHeight.coerceAtLeast(1)
+        view.layoutParams = FrameLayout.LayoutParams(
+            (nZone.width * widthScale).roundToInt(),
+            (nZone.height * heightScale).roundToInt(),
+        )
+        view.x = (nZone.x * widthScale).roundToInt().toFloat()
+        view.y = (nZone.y * heightScale).roundToInt().toFloat()
+    }
+
+    /**
+     * Calls [place] with the container's new size whenever [container] is laid out at a
+     * different size while [layout] is on screen.
+     *
+     * Zones used to be sized once, on the first layout. A screen rotation from the CMS swaps the
+     * playback area's width and height while content keeps playing, so every zone kept its old
+     * landscape pixel size inside the now-portrait area until the next publish rebuilt it. The
+     * media inside a zone (image, video, web page) already follows the zone's size, so resizing
+     * the zone is enough; playback is not restarted.
+     *
+     * The listener is removed when [layout] leaves the window, so campaigns replaced on the same
+     * container do not leave listeners behind.
+     */
+    fun followContainerSize(layout: View, container: View, place: (width: Int, height: Int) -> Unit) {
+        val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val width = right - left
+            val height = bottom - top
+            if (width <= 0 || height <= 0) return@OnLayoutChangeListener
+            if (width == oldRight - oldLeft && height == oldBottom - oldTop) return@OnLayoutChangeListener
+            // Posted: changing layout params inside a layout pass is ignored until the next one.
+            layout.post { if (layout.isAttachedToWindow) place(width, height) }
+        }
+        container.addOnLayoutChangeListener(listener)
+        layout.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                container.removeOnLayoutChangeListener(listener)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
     }
 
     private fun getColor(): String {

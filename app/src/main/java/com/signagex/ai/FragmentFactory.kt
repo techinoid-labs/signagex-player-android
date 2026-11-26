@@ -46,7 +46,14 @@ object FragmentFactory {
             URL, WEB_APP_INSTANCE -> WebViewFragment()
             TEXT -> TextFragment()
             COMPOSITION -> CompositionRenderFragment()
-            else -> {
+            // The library stores the upload's own MIME type (image/gif, image/bmp,
+            // video/quicktime, video/x-matroska, ...). Match the family, as the Linux player
+            // does, so a format the list above does not name still plays.
+            else -> when {
+                media.mediaType?.startsWith("video/", ignoreCase = true) == true -> ExoPlayerFragment()
+                media.mediaType?.startsWith("image/", ignoreCase = true) == true -> ImageFragment()
+                else -> null
+            } ?: run {
                 // SGX-051: never fail silently here. Returning a bare null is what made the
                 // nested-campaign bug invisible — the zone just went black with nothing in
                 // logcat to explain it. An unrenderable media type is a payload problem and
@@ -79,6 +86,8 @@ object FragmentFactory {
             cleanUrl.endsWith(".jpg") -> IMAGE_JPG
             cleanUrl.endsWith(".jpeg") -> IMAGE_JPEG
             cleanUrl.endsWith(".webp") -> IMAGE_WEBP
+            cleanUrl.endsWith(".gif") -> "image/gif"
+            cleanUrl.endsWith(".bmp") -> "image/bmp"
 
             cleanUrl.endsWith(".mp4") -> VIDEO_MP4
             cleanUrl.endsWith(".mov") ||

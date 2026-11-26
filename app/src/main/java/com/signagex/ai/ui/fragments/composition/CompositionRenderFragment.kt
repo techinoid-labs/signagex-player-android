@@ -67,6 +67,9 @@ class CompositionRenderFragment : BaseFragment() {
             applyRenderingMode()
             settings.apply {
                 javaScriptEnabled = true
+                // Pages render at the size they were designed and previewed at. Android WebView
+                // otherwise scales all text by the box's system font size (0.85 on "Small").
+                textZoom = 100
                 domStorageEnabled = true
                 allowFileAccess = true
                 allowContentAccess = true
