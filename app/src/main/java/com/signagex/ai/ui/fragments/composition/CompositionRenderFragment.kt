@@ -168,17 +168,32 @@ class CompositionRenderFragment : BaseFragment() {
             <html>
             <head>
                 <meta charset='utf-8'>
-                <meta name='viewport' content='width=$canvasWidth'>
+                <meta name='viewport' content='width=device-width, initial-scale=1'>
                 <style>
                     * { margin: 0; padding: 0; box-sizing: border-box; }
-                    html, body { width: ${canvasWidth}px; height: ${canvasHeight}px; overflow: hidden; background: white; }
-                    #composition-canvas { position: relative; width: ${canvasWidth}px; height: ${canvasHeight}px; overflow: hidden; }
+                    html, body { width: 100%; height: 100%; overflow: hidden; background: white; }
+                    #composition-canvas { position: absolute; left: 0; top: 0; width: ${canvasWidth}px; height: ${canvasHeight}px; overflow: hidden; transform-origin: 0 0; }
                 </style>
             </head>
             <body>
                 <div id="composition-canvas">
                     $objectsHtml
                 </div>
+                <script>
+                    // Stretch the design canvas over the whole zone, each axis on its own,
+                    // like images, videos and layouts: a zone of another shape is filled,
+                    // never banded. (The page used to fit the width only, which left a blank
+                    // band, or cut the bottom off, whenever the shapes differed.)
+                    (function () {
+                        function fit() {
+                            var c = document.getElementById('composition-canvas');
+                            if (!c || !window.innerWidth || !window.innerHeight) return;
+                            c.style.transform = 'scale(' + (window.innerWidth / $canvasWidth) + ',' + (window.innerHeight / $canvasHeight) + ')';
+                        }
+                        window.addEventListener('resize', fit);
+                        fit();
+                    })();
+                </script>
                 <script>$DATA_FEED_RUNTIME</script>
             </body>
             </html>
