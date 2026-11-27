@@ -614,12 +614,25 @@ class PlayerViewModel @Inject constructor(
         application.registerReceiver(networkReceiver, filter)
     }
 
-    /** Vendor decoder-leak safety net: free memory checked every minute (see CodecMemoryGuard). */
+    /**
+     * Vendor decoder-leak safety net (see CodecMemoryGuard): free memory checked every 15 s.
+     * The restart runs at a campaign change. With one campaign there is none (it plays with no
+     * timer), so the leak grew until the player was killed — every 30-40 s on a board showing
+     * two 9-zone campaigns. Then the change is made here; it is also made at once when memory is
+     * critical, rather than waiting for a long campaign to end.
+     */
     private var codecRestartRunning = false
     private val codecMemoryWatch = viewModelScope.launch(Dispatchers.IO) {
+        val guard = com.signagex.ai.data.diagnostics.CodecMemoryGuard
         while (isActive) {
-            delay(60_000)
-            com.signagex.ai.data.diagnostics.CodecMemoryGuard.check()
+            delay(15_000)
+            val availableKb = guard.memAvailableKb()
+            if (!guard.check(availableKb)) continue
+            val noRotation = durationJob?.isActive != true
+            val critical = availableKb != null && availableKb < guard.CRITICAL_MEMORY_KB
+            if (currentPlayingCampaignId != null && (noRotation || critical)) {
+                withContext(Dispatchers.Main) { displayNextCampaign() }
+            }
         }
     }
 
@@ -646,7 +659,9 @@ class PlayerViewModel @Inject constructor(
         }
         // Low on memory because the vendor decoder service leaked frame buffers: restart it
         // here, between items, then show the next one (a ~1 s pause instead of an OOM kill).
-        if (com.signagex.ai.data.diagnostics.CodecMemoryGuard.restartPending) {
+        // Checked now too, so the first campaign after a restart (often an OOM kill, which
+        // leaves its decoders' buffers behind in that service) starts with the memory back.
+        if (com.signagex.ai.data.diagnostics.CodecMemoryGuard.check()) {
             if (codecRestartRunning) return
             codecRestartRunning = true
             viewModelScope.launch(Dispatchers.IO) {
