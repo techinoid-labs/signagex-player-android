@@ -35,10 +35,11 @@ import javax.inject.Singleton
 class PluginRunner @Inject constructor(
     private val context: Context,
     private val controller: AppSdkController,
+    private val logManager: com.signagex.ai.utils.LogQueueManager,
 ) {
     data class Spec(val instanceId: String, val name: String, val url: String, val version: String)
 
-    private class Running(val spec: Spec, val webView: WebView, val host: SignageXHost)
+    private class Running(val spec: Spec, val webView: WebView, val host: SignageXHost, val bridge: PluginBridge)
 
     private val main = Handler(Looper.getMainLooper())
     private val running = LinkedHashMap<String, Running>()
@@ -61,6 +62,15 @@ class PluginRunner @Inject constructor(
     }
 
     fun stopAll() = main.post { running.keys.toList().forEach { stop(it) } }
+
+    /**
+     * Stops every plugin and forgets the saved list, so nothing is restored after a restart.
+     * Used when the screen is unpaired or transferred to another organisation.
+     */
+    fun clearAll() {
+        prefs.edit().remove(KEY_LIST).apply()
+        stopAll()
+    }
 
     private fun apply(specs: List<Spec>, persist: Boolean) {
         main.post {
@@ -96,12 +106,18 @@ class PluginRunner @Inject constructor(
             host.visible = true
             webView.settings.apply {
                 javaScriptEnabled = true
+                // Pages render at the size they were designed and previewed at. Android WebView
+                // otherwise scales all text by the box's system font size (0.85 on "Small").
+                textZoom = 100
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
             webView.addJavascriptInterface(host, SignageXHost.JS_NAME)
+            // Catalogue plugins (Weather, ...) talk through `SignageXPlugin`, not the SDK.
+            val bridge = PluginBridge(spec.instanceId, spec.name, controller, logManager)
+            webView.addJavascriptInterface(bridge, PluginBridge.JS_NAME)
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     // Only the plugin's own page may talk to the player (not a page it links to).
@@ -128,7 +144,7 @@ class PluginRunner @Inject constructor(
             webView.resumeTimers()
             controller.register(host)
             host.size = PLUGIN_SIZE_PX to PLUGIN_SIZE_PX
-            running[spec.instanceId] = Running(spec, webView, host)
+            running[spec.instanceId] = Running(spec, webView, host, bridge)
             // Allowed before loading: onPageStarted arrives asynchronously, and a refused
             // hello() makes the SDK give up, so the plugin could never write its values.
             host.pageAllowed = true
@@ -143,10 +159,12 @@ class PluginRunner @Inject constructor(
         val r = running.remove(instanceId) ?: return
         controller.unregister(r.host)
         r.host.release()
+        r.bridge.released = true
         runCatching {
             r.webView.stopLoading()
             r.webView.loadUrl("about:blank")
             r.webView.removeJavascriptInterface(SignageXHost.JS_NAME)
+            r.webView.removeJavascriptInterface(PluginBridge.JS_NAME)
             r.webView.destroy()
         }
         Log.i(TAG, "Stopped plugin ${r.spec.name} ($instanceId)")

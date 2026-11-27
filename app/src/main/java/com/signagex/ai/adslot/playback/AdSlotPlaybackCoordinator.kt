@@ -108,7 +108,7 @@ class AdSlotPlaybackCoordinator @Inject constructor(
             duration = duration,
             transition = existing?.transition ?: "",
             ratio = existing?.ratio ?: "",
-            volume = existing?.volume ?: 0,
+            volume = existing?.volume,
             loop = existing?.loop ?: false,
             other_media_default_volume = existing?.other_media_default_volume ?: 0,
             is_paused = existing?.is_paused ?: false,

@@ -39,4 +39,9 @@ interface ApiService {
     @Multipart
     @POST("player/screenshot")
     fun uploadProofScreenshot(@Part parts: List<MultipartBody.Part>): Call<ResponseBody>
+
+    /** CMS "Request debug log": this player's log file (`action_send_logs`). */
+    @Multipart
+    @POST("player-diagnostics/upload")
+    fun uploadDiagnosticLog(@Part parts: List<MultipartBody.Part>): Call<ResponseBody>
 }

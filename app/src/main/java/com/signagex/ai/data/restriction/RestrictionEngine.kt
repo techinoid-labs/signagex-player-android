@@ -32,6 +32,16 @@ class RestrictionEngine {
          */
         @Volatile
         var attributeSource: (() -> Map<String, Any>)? = null
+
+        /**
+         * This screen's coordinates (device fix, then the CMS's, then the IP estimate), for
+         * coordinate `location` restrictions. Null when nothing is known yet.
+         */
+        @Volatile
+        var locationSource: (() -> Pair<Double, Double>?)? = null
+
+        /** Radius used when a coordinate location rule does not give one (as on Linux). */
+        private const val DEFAULT_LOCATION_RADIUS_METRES = 500.0
     }
 
     /**
@@ -66,13 +76,21 @@ class RestrictionEngine {
      * pass and then fail for no reason the operator could see. A null or blank field means
      * "not sent", never "cleared".
      */
-    fun mergePlayerIdentity(tags: List<String>?, name: String?, os: String?) {
+    fun mergePlayerIdentity(
+        tags: List<String>?,
+        name: String?,
+        os: String?,
+        locationName: String? = null,
+    ) {
         val current = playerContext
         updatePlayerContext(
             current.copy(
-                tags = tags?.takeIf { it.isNotEmpty() } ?: current.tags,
+                // The pairing record's `tags` is the screen's full tag list: a present but
+                // empty list means every tag was removed in the CMS, so it clears them.
+                tags = tags ?: current.tags,
                 name = name?.takeIf { it.isNotBlank() } ?: current.name,
                 os = os?.takeIf { it.isNotBlank() } ?: current.os,
+                locationName = locationName?.takeIf { it.isNotBlank() } ?: current.locationName,
             )
         )
     }
@@ -141,8 +159,10 @@ class RestrictionEngine {
             }
 
             if (restrictions.isNullOrEmpty()) {
-                Log.d(TAG, "No restrictions defined on $what and always_play=false, denying playback")
-                return false
+                // Nothing restricts it, so nothing blocks it (same as the Linux player). The
+                // backend drops rules saved without a value and can leave always_play false.
+                Log.d(TAG, "No restrictions defined on $what and always_play=false, allowing playback")
+                return true
             }
 
             val currentDate = getCurrentDate()
@@ -181,7 +201,7 @@ class RestrictionEngine {
         context: PlayerContext,
     ): Boolean {
         return try {
-            when (restriction.type.lowercase()) {
+            val result = when (restriction.type.lowercase()) {
                 "date" -> evaluateDateRestriction(restriction, currentDate)
                 "time" -> evaluateTimeRestriction(restriction, currentTime)
                 "player_tag" -> evaluateTextRestriction(restriction, context.tags, "player_tag")
@@ -192,6 +212,7 @@ class RestrictionEngine {
                     restriction, listOf(context.os), "player_os"
                 )
                 "player_attribute" -> evaluateAttributeRestriction(restriction)
+                "location" -> evaluateLocationRestriction(restriction, context)
                 else -> {
                     // SGX-056: fail OPEN, not closed. The CMS adds restriction types without a
                     // coordinated player release, and it has already decided this campaign
@@ -206,6 +227,13 @@ class RestrictionEngine {
                     )
                     true
                 }
+            }
+            // A "don't play when" rule the backend could not turn into the opposite operator.
+            if (restriction.logic_operator?.trim()?.equals("NOT", ignoreCase = true) == true) {
+                Log.d(TAG, "${restriction.type} rule is negated (NOT): $result -> ${!result}")
+                !result
+            } else {
+                result
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error evaluating restriction (type=${restriction.type}, operator=${restriction.operator}): ${e.message}", e)
@@ -230,6 +258,12 @@ class RestrictionEngine {
         val wanted = restriction.values.map { it.trim() }.filter { it.isNotEmpty() }
         val operator = restriction.operator.trim().lowercase().replace('_', '-')
 
+        // A rule saved without a value (older CMS playlist editors did this for Device Tag /
+        // Name / OS) restricts nothing; the Linux player plays it too.
+        if (wanted.isEmpty() && operator != "empty" && operator != "not-empty") {
+            Log.w(TAG, "$label $operator rule has no value, ignoring it")
+            return true
+        }
         val result = when (operator) {
             "empty" -> present.isEmpty()
             "not-empty" -> present.isNotEmpty()
@@ -292,6 +326,62 @@ class RestrictionEngine {
         }
         Log.d(TAG, "player_attribute $key $operator $operands: value=$value = $result")
         return result
+    }
+
+    /**
+     * `location`: `is-inside`, `is-not-inside`, `is-inside-any`, `is-not-inside-any`.
+     * Values are either location names, matched against this screen's CMS location name, or
+     * `[lat, lng, radiusMetres?]`, matched against its coordinates. Same rules as the Linux
+     * player: a rule this screen cannot answer (no name / no coordinates) does not block.
+     */
+    private fun evaluateLocationRestriction(restriction: Restriction, context: PlayerContext): Boolean {
+        val operator = restriction.operator.trim().lowercase().replace('_', '-')
+        val negated = operator == "is-not-inside" || operator == "is-not-inside-any"
+        val values = restriction.values
+
+        val target = parseCoordinates(values)
+        if (target != null) {
+            val here = runCatching { locationSource?.invoke() }.getOrNull()
+            if (here == null || (here.first == 0.0 && here.second == 0.0)) {
+                Log.d(TAG, "location rule needs coordinates this screen does not have, not blocking")
+                return true
+            }
+            val metres = metresBetween(here.first, here.second, target[0], target[1])
+            val inside = metres <= target[2]
+            Log.d(TAG, "location ${metres.toInt()}m from target, radius ${target[2].toInt()}m: inside=$inside")
+            return if (negated) !inside else inside
+        }
+
+        val have = context.locationName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (have == null) {
+            Log.d(TAG, "no location set on this screen, location rule not blocking")
+            return true
+        }
+        val wanted = values.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (wanted.isEmpty()) return true
+        val inside = have in wanted
+        Log.d(TAG, "location '$have' in $wanted: $inside (operator=$operator)")
+        return if (negated) !inside else inside
+    }
+
+    /** `[lat, lng, radiusMetres]` when the values look like coordinates, else null. */
+    private fun parseCoordinates(values: List<String>): DoubleArray? {
+        if (values.size < 2) return null
+        val lat = values[0].trim().toDoubleOrNull() ?: return null
+        val lng = values[1].trim().toDoubleOrNull() ?: return null
+        if (kotlin.math.abs(lat) > 90 || kotlin.math.abs(lng) > 180) return null
+        val radius = values.getOrNull(2)?.trim()?.toDoubleOrNull() ?: DEFAULT_LOCATION_RADIUS_METRES
+        return doubleArrayOf(lat, lng, radius)
+    }
+
+    /** Great-circle distance in metres (haversine). */
+    private fun metresBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = Math.pow(Math.sin(dLat / 2), 2.0) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.pow(Math.sin(dLng / 2), 2.0)
+        return 2 * r * Math.asin(Math.min(1.0, Math.sqrt(a)))
     }
 
     private fun evaluateDateRestriction(restriction: Restriction, currentDate: Calendar): Boolean {

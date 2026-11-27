@@ -116,8 +116,17 @@ object DownloadManagerHelper {
     /**
      * Enqueue downloads for the given URLs. Skips files that already exist on disk
      * or are already being downloaded.
+     *
+     * [refresh] downloads again even when a copy exists (web apps after a republish). The new
+     * copy is written to `.part` and replaces the old one only once it is complete, so a
+     * failed refresh leaves the previous copy playing instead of nothing.
      */
-    fun enqueueDownloads(context: Context, urls: List<String>, onProgress: ((Int, Int) -> Unit)? = null) {
+    fun enqueueDownloads(
+        context: Context,
+        urls: List<String>,
+        refresh: Boolean = false,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ) {
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
         val urlsToDownload = urls.filter { url ->
@@ -126,7 +135,7 @@ object DownloadManagerHelper {
 
             when {
                 // SGX-052: reliable now that partials live at "$fileName.part" — see PART_SUFFIX.
-                filePath.exists() && filePath.length() > 0 -> {
+                !refresh && filePath.exists() && filePath.length() > 0 -> {
                     Log.d(TAG, "File already exists, skipping: $fileName (${filePath.length()} bytes)")
                     false
                 }

@@ -17,6 +17,8 @@ data class PlayerContext(
     val tags: List<String> = emptyList(),
     val name: String? = null,
     val os: String = DEFAULT_OS,
+    /** The CMS location name of this screen (players.location_name, or a hand-set one). */
+    val locationName: String? = null,
 ) {
     companion object {
         /** What the CMS's Player OS picker calls this platform. */

@@ -199,7 +199,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
             if (mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN) {
                 reportNowPlaying(mediaItem, null)
-                handleNestedZones(mediaItem.zones.orEmpty(), parentCampaign)
+                handleNestedZones(mediaItem.zones.orEmpty(), parentCampaign, mediaItem.canvas)
                 return
             }
 
@@ -399,7 +399,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
      * and the root campaign resolution, which is only correct one level deep — see
      * [com.signagex.ai.playlist.ZoneManager.nestedFrameLayout].
      */
-    private fun handleNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
+    private fun handleNestedZones(
+        nestedZones: List<CampaignZone>,
+        parentCampaign: CampaignZone,
+        nestedCanvas: Resolution? = null,
+    ) {
         if (nestedZones.isEmpty()) {
             Log.w(TAG, "nested zones empty found !!")
             return
@@ -407,13 +411,21 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
         mainFrameLayout.doOnLayout {
             if (!isAdded || activity == null) return@doOnLayout
-            layoutNestedZones(nestedZones, parentCampaign)
+            layoutNestedZones(nestedZones, parentCampaign, nestedCanvas)
         }
     }
 
-    private fun layoutNestedZones(nestedZones: List<CampaignZone>, parentCampaign: CampaignZone) {
-        val nestedCampaignWidth = nestedZones.maxOf { it.x + it.width }
-        val nestedCampaignHeight = nestedZones.maxOf { it.y + it.height }
+    private fun layoutNestedZones(
+        nestedZones: List<CampaignZone>,
+        parentCampaign: CampaignZone,
+        nestedCanvas: Resolution?,
+    ) {
+        // The nested layout's own canvas when the backend sends it, so a layout whose zones do
+        // not reach its edges (or a portrait one) keeps its shape; otherwise the furthest zone
+        // edge, as before.
+        val canvas = com.signagex.ai.playlist.ZoneCanvas.resolve(nestedCanvas, null, nestedZones)
+        val nestedCampaignWidth = canvas.width
+        val nestedCampaignHeight = canvas.height
 
         // The container this nested campaign has to fill. At the root this is the zone box
         // PlayerActivity built from the campaign resolution; deeper down it is the box the
@@ -448,6 +460,12 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 nestedCampaignWidth, nestedCampaignHeight,
             )
             mainFrameLayout.addView(zoneLayout)
+            // A rotation (or any resize of this zone) re-places the nested zones in it.
+            com.signagex.ai.playlist.ZoneManager.followContainerSize(zoneLayout, mainFrameLayout) { w, h ->
+                com.signagex.ai.playlist.ZoneManager.placeNestedZone(
+                    zoneLayout, zone, w, h, nestedCampaignWidth, nestedCampaignHeight,
+                )
+            }
             Pair(zone, zoneLayout.id)
         }
 

@@ -42,6 +42,12 @@ data class Campaign(
      */
     val play_mode: String? = null,
 
+    /**
+     * The layout's real canvas: the space [zones] are stored in. [resolution] is the older value
+     * and is landscape-shaped for every preset layout, portrait ones included. See ZoneCanvas.
+     */
+    val canvas: Resolution? = null,
+
     ) : Serializable {
     val isOnDemand: Boolean get() = play_mode.equals("on_demand", ignoreCase = true)
 }
@@ -61,6 +67,12 @@ data class Restriction(
     val type: String, // "date" or "time"
     val operator: String, // "is-between", "not-on", "on", "is-before", "is-after"
     val values: List<String>, // Array of date/time strings
+    /**
+     * "NOT" when the CMS rule is "don't play when …" and the backend could not rewrite it
+     * into the opposite operator (player_attribute, location, long date ranges — see the
+     * backend's campaign-restriction-player.formatter.ts). The result is then negated.
+     */
+    val logic_operator: String? = null,
 ) : Serializable
 
 data class CampaignSettings(

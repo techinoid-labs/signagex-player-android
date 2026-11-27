@@ -63,8 +63,25 @@ class WebViewFragment : BaseFragment() {
     private val retryDelayMs = 1000L
     private var currentUrl: String? = null
 
+    // Frozen-page watchdog (same steps as the Linux player, see WebStallPolicy).
+    private val stallPolicy = com.signagex.ai.data.webapp.WebStallPolicy()
+    private var stallProbeWorks = false
+    private var stallProbing = false
+    private var stallEscalating = false
+    private val stallProbe = object : Runnable {
+        override fun run() {
+            probeFrozen()
+            pageHandler.postDelayed(this, STALL_PROBE_INTERVAL_MS)
+        }
+    }
+
     companion object {
         private const val TAG = "WebViewFragment"
+        private const val STALL_PROBE_INTERVAL_MS = 10_000L
+        private const val STALL_PROBE_TIMEOUT_MS = 5_000L
+        private const val STALL_PREFS = "signagex.web.stall"
+        private const val KEY_RESTART_AT = "restart_at"
+        private const val KEY_REBOOT_AT = "reboot_at"
     }
 
     override fun onCreateView(
@@ -75,6 +92,8 @@ class WebViewFragment : BaseFragment() {
         setupWebView()
         startTransitListening()
         loadUrl()
+        stallPolicy.reset(System.currentTimeMillis())
+        pageHandler.postDelayed(stallProbe, STALL_PROBE_INTERVAL_MS)
         return view
     }
 
@@ -98,6 +117,9 @@ class WebViewFragment : BaseFragment() {
             applyRenderingMode()
             settings.apply {
                 javaScriptEnabled = true
+                // Pages render at the size they were designed and previewed at. Android WebView
+                // otherwise scales all text by the box's system font size (0.85 on "Small").
+                textZoom = 100
                 domStorageEnabled = true
                 allowFileAccess = true
                 allowContentAccess = true
@@ -160,6 +182,7 @@ class WebViewFragment : BaseFragment() {
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    stallPolicy.reset(System.currentTimeMillis())
                     // Only the web app page this zone loaded may use the bridge (it is served
                     // from the cache as file://, so it is matched by URL, not by path).
                     sdkHost?.pageAllowed = url != null &&
@@ -209,6 +232,106 @@ class WebViewFragment : BaseFragment() {
      * and has no handle on the view model that owns playback, and the call arrives on the
      * WebView's JS thread. PlayerViewModel decides what to advance and rate-limits repeats.
      */
+    /**
+     * One watchdog probe: is the page still answering, and still drawing frames? Skipped (and
+     * the deadline restarted) while the page is not on screen, the screen is off or a kiosk
+     * covers it, since a hidden page is allowed to stop drawing.
+     */
+    private fun probeFrozen() {
+        val wv = webView ?: return
+        if (stallProbing || stallEscalating) return
+        val ctx = context ?: return
+        val power = ctx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val screenOn = power?.isInteractive ?: true
+        if (!isResumed || !wv.isShown || !screenOn || com.signagex.ai.data.kiosk.KioskCoverage.covering) {
+            stallPolicy.reset(System.currentTimeMillis())
+            return
+        }
+        stallProbing = true
+        var settled = false
+        val timeout = Runnable {
+            if (!settled) {
+                settled = true
+                onStallProbe(null, true)
+            }
+        }
+        pageHandler.postDelayed(timeout, STALL_PROBE_TIMEOUT_MS)
+        try {
+            wv.evaluateJavascript(com.signagex.ai.data.webapp.WebStallPolicy.FRAME_PROBE) { raw ->
+                if (settled) return@evaluateJavascript
+                settled = true
+                pageHandler.removeCallbacks(timeout)
+                val answer = raw?.trim()?.removeSurrounding("\"")
+                if (answer != null && answer.contains('|')) {
+                    onStallProbe(answer.substringBefore('|'), answer.substringAfterLast('|') != "hidden")
+                } else {
+                    onStallProbe(null, true)
+                }
+            }
+        } catch (e: Exception) {
+            settled = true
+            pageHandler.removeCallbacks(timeout)
+            stallProbing = false
+            Log.w(TAG, "freeze probe failed: ${e.message}")
+        }
+    }
+
+    private fun onStallProbe(frames: String?, visible: Boolean) {
+        stallProbing = false
+        if (webView == null) return
+        if (frames != null) stallProbeWorks = true
+        // A page this probe never got an answer from at all (navigating, blocked script)
+        // is not judged: only a page that answered once and then stopped.
+        if (!stallProbeWorks) return
+        val prefs = context?.getSharedPreferences(STALL_PREFS, android.content.Context.MODE_PRIVATE) ?: return
+        val wasRecovering = stallPolicy.recovering
+        val action = stallPolicy.sample(
+            now = System.currentTimeMillis(),
+            frames = frames,
+            visible = visible,
+            lastRestart = prefs.getLong(KEY_RESTART_AT, 0L).takeIf { it > 0 },
+            lastReboot = prefs.getLong(KEY_REBOOT_AT, 0L).takeIf { it > 0 },
+        )
+        if (wasRecovering && !stallPolicy.recovering) {
+            Log.i(TAG, "frozen page moving again")
+            reportStall("Screen content is moving again after an automatic reload", com.signagex.ai.utils.LogLevel.INFO)
+        }
+        when (action) {
+            com.signagex.ai.data.webapp.WebStallPolicy.Action.NONE -> Unit
+            com.signagex.ai.data.webapp.WebStallPolicy.Action.RELOAD -> {
+                Log.w(TAG, "page froze, reloading")
+                reportStall("Screen content froze; reloading the page automatically", com.signagex.ai.utils.LogLevel.WARNING)
+                currentUrl?.let { webView?.loadUrl(it) } ?: webView?.reload()
+            }
+            com.signagex.ai.data.webapp.WebStallPolicy.Action.RESTART_PLAYER,
+            com.signagex.ai.data.webapp.WebStallPolicy.Action.REBOOT -> {
+                stallEscalating = true
+                val reboot = action == com.signagex.ai.data.webapp.WebStallPolicy.Action.REBOOT
+                prefs.edit().putLong(if (reboot) KEY_REBOOT_AT else KEY_RESTART_AT, System.currentTimeMillis()).commit()
+                reportStall(
+                    if (reboot) "Screen content froze again after a restart; rebooting the screen"
+                    else "Screen content froze again after a reload; restarting the player",
+                    com.signagex.ai.utils.LogLevel.ERROR,
+                )
+                val appContext = ctxOrNull() ?: return
+                // Give the log a moment to go out first (the log queue is sent every 10 s).
+                pageHandler.postDelayed({
+                    Thread {
+                        if (reboot && com.signagex.ai.data.PlayerSettings.rebootPlayer()) return@Thread
+                        com.signagex.ai.data.settings.PlayerConfigRuntime.restartApp(appContext)
+                    }.start()
+                }, 12_000L)
+            }
+        }
+    }
+
+    private fun ctxOrNull(): android.content.Context? = context?.applicationContext
+
+    /** Health signal for the CMS: the backend matches these exact openings (screen health). */
+    private fun reportStall(message: String, level: com.signagex.ai.utils.LogLevel) {
+        runCatching { logManager.addLog("player_logs", message, level, "") }
+    }
+
     private fun requestStopCampaign() {
         val ctx = context ?: return
         LocalBroadcastManager.getInstance(ctx)
