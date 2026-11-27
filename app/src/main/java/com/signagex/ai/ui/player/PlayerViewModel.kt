@@ -73,6 +73,9 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
     companion object {
         private const val TAG = "PlayerViewModel"
+
+        /** A campaign's length on screen when the CMS sent none (the backend's playlist default). */
+        private const val DEFAULT_CAMPAIGN_SECONDS = 30
         const val MQTT_MESSAGE_RECEIVED = "mqtt.message.received"
         const val MQTT_MESSAGE_RECEIVED_DELETE_PLAYER = "mqtt.message.received.delete.player"
 
@@ -695,13 +698,14 @@ class PlayerViewModel @Inject constructor(
             )
             _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
             logManager.addLog("player_logs", "Playing campaign: ${scheduledCampaign.campaign_name} (${scheduledCampaign.campaign_id})", LogLevel.INFO, "")
-            scheduledCampaign.campaign_settings.duration.toIntOrNull()?.let {
-                Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
-                if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
-                    setDuration(Int.MAX_VALUE)
-                } else {
-                    setDuration(it)
-                }
+            Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
+            if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
+                setDuration(Int.MAX_VALUE)
+            } else {
+                // Always timed. A length that was not a whole number set no timer at all, so
+                // the screen stayed on this campaign for good; 0 (a campaign saved without a
+                // length) switched away at once.
+                setDuration(campaignSeconds(scheduledCampaign))
             }
             Log.i(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
         } finally {
@@ -783,6 +787,13 @@ class PlayerViewModel @Inject constructor(
         return isPaused
     }
 
+
+    /** How long a campaign stays on screen: its length in whole seconds, 30 when missing or 0. */
+    private fun campaignSeconds(campaign: com.signagex.ai.domain.model.campaign.Campaign?): Int =
+        campaign?.campaign_settings?.duration?.trim()?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it >= 1 }
+            ?.let { kotlin.math.round(it).toInt() }
+            ?: DEFAULT_CAMPAIGN_SECONDS
 
     private fun setDuration(duration: Int) {
         durationJob?.cancel()
@@ -867,7 +878,7 @@ class PlayerViewModel @Inject constructor(
                 playbackReason = com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND,
             )
         )
-        val oneRun = (campaign.campaign_settings.duration.toIntOrNull() ?: 30).coerceAtLeast(1) * 1000L
+        val oneRun = campaignSeconds(campaign) * 1000L
         val total = if (repeat <= 0) millisToMidnight() else oneRun * repeat
         onDemandJob = viewModelScope.launch {
             delay(total)
@@ -883,7 +894,7 @@ class PlayerViewModel @Inject constructor(
     private fun armLoopBoundary() {
         if (durationJob?.isActive == true) return // the loop already rotates; the queue drains there
         val onScreen = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == currentPlayingCampaignId }
-        val seconds = onScreen?.campaign_settings?.duration?.toIntOrNull()?.takeIf { it > 0 } ?: 30
+        val seconds = campaignSeconds(onScreen)
         durationJob = viewModelScope.launch {
             delay(seconds * 1000L)
             displayNextCampaign()
