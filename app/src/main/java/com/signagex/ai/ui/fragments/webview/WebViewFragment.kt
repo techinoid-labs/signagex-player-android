@@ -240,10 +240,12 @@ class WebViewFragment : BaseFragment() {
     private fun probeFrozen() {
         val wv = webView ?: return
         if (stallProbing || stallEscalating) return
-        val ctx = context ?: return
-        val power = ctx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-        val screenOn = power?.isInteractive ?: true
-        if (!isResumed || !wv.isShown || !screenOn || com.signagex.ai.data.kiosk.KioskCoverage.covering) {
+        // Keep this watchdog entirely local to the UI. PowerManager.isInteractive performs
+        // synchronous Binder IPC: on Qbic firmware a stalled system_server blocked this
+        // very watchdog for >10 seconds. Lifecycle/window visibility and the JS visibility
+        // result below already gate probing without waiting for an Android system service.
+        if (!isResumed || !wv.isShown || wv.windowVisibility != View.VISIBLE ||
+            com.signagex.ai.data.kiosk.KioskCoverage.covering) {
             stallPolicy.reset(System.currentTimeMillis())
             return
         }
