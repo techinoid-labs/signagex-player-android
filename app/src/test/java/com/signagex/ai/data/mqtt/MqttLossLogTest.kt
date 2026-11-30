@@ -11,7 +11,7 @@ class MqttLossLogTest {
     @Test
     fun `a loss with no cause is a warning, not an error`() {
         assertEquals(LogLevel.WARNING, MqttLossLog.level(null, msSinceOwnConnect = null))
-        assertEquals("MQTT connection lost: connection closed", MqttLossLog.message(null))
+        assertEquals("Lost connection to the SignageX server (connection closed). Reconnecting automatically.", MqttLossLog.message(null))
     }
 
     @Test
@@ -23,8 +23,8 @@ class MqttLossLogTest {
     fun `an unexpected loss with a real cause stays an error`() {
         assertEquals(LogLevel.ERROR, MqttLossLog.level(EOFException(), msSinceOwnConnect = 600_000))
         assertEquals(LogLevel.ERROR, MqttLossLog.level(EOFException(), msSinceOwnConnect = null))
-        assertEquals("MQTT connection lost: EOFException", MqttLossLog.message(EOFException()))
-        assertEquals("MQTT connection lost: Connection lost", MqttLossLog.message(RuntimeException("Connection lost")))
+        assertEquals("Lost connection to the SignageX server (EOFException). Reconnecting automatically.", MqttLossLog.message(EOFException()))
+        assertEquals("Lost connection to the SignageX server (Connection lost). Reconnecting automatically.", MqttLossLog.message(RuntimeException("Connection lost")))
     }
 
     @Test

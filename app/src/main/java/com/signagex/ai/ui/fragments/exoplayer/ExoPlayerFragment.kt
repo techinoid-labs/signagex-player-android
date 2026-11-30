@@ -139,7 +139,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        val shouldSkipImmediately = handleExoError(error, logManager)
+        val shouldSkipImmediately = handleExoError(error, logManager, readableFileName(media?.mediaUrl))
         discardUnusableLocalFile(error)
 
         if (shouldSkipImmediately) {
@@ -169,6 +169,18 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
      * error means the file is fine and the hardware is not; deleting it would cause an endless
      * re-download of a video this device can never play.
      */
+    /**
+     * The video's file name for a log line people read: the last path part, decoded, without
+     * the id prefixes storage adds ("<uuid>-<uuid>-sample.mp4" -> "sample.mp4"). Null when
+     * nothing readable is left.
+     */
+    private fun readableFileName(url: String?): String? {
+        val last = url?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return null
+        val decoded = runCatching { java.net.URLDecoder.decode(last, "UTF-8") }.getOrDefault(last)
+        val uuid = Regex("^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-?)+")
+        return decoded.replace(uuid, "").trim().takeIf { it.isNotEmpty() }
+    }
+
     private fun discardUnusableLocalFile(error: PlaybackException) {
         val isFileUnusable = when (error.errorCode) {
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,

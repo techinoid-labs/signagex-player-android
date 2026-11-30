@@ -29,7 +29,8 @@ object MqttLossLog {
         val reason = cause?.message?.takeIf { it.isNotBlank() }
             ?: cause?.javaClass?.simpleName
             ?: "connection closed"
-        return "MQTT connection lost: $reason"
+        // Plain words first; the technical cause stays in brackets for support.
+        return "Lost connection to the SignageX server ($reason). Reconnecting automatically."
     }
 
     /** Drops a repeat of the same message inside [DUPLICATE_WINDOW_MS]. Not thread-safe by design: called from one callback. */

@@ -31,6 +31,18 @@ class CodecMemoryGuardTest {
     }
 
     @Test
+    fun `the interruption a restart causes is reported once, and only right after it`() {
+        assertFalse(CodecMemoryGuard.restartedWithin(20_000))
+        CodecMemoryGuard.runAsRoot = { true }
+        CodecMemoryGuard.check(availableKb = low)
+        CodecMemoryGuard.restartIfPending()
+        assertTrue(CodecMemoryGuard.restartedWithin(20_000))
+        assertTrue(CodecMemoryGuard.claimInterruptionReport())
+        assertFalse(CodecMemoryGuard.claimInterruptionReport())
+        assertFalse(CodecMemoryGuard.restartedWithin(20_000, nowMs = System.currentTimeMillis() + 60_000))
+    }
+
+    @Test
     fun `at most one restart per interval, even when memory stays low`() {
         CodecMemoryGuard.runAsRoot = { true }
         assertTrue(CodecMemoryGuard.check(availableKb = low))

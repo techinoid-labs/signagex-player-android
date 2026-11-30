@@ -44,6 +44,26 @@ object CodecMemoryGuard {
 
     @Volatile private var lastRestartAtMs = 0L
 
+    /** When the decoder service was last restarted (0 = never), and whether that was reported. */
+    @Volatile private var restartedAtMs = 0L
+    @Volatile private var interruptionReported = true
+
+    /**
+     * True for a short while after this player restarted the decoder service. Videos playing
+     * at that moment lose their decoder and fail: an expected, harmless interruption, not a
+     * fault in the video or the screen.
+     */
+    fun restartedWithin(windowMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        restartedAtMs > 0 && nowMs - restartedAtMs in 0..windowMs
+
+    /** True once per restart: so the interruption is reported once, not once per video. */
+    @Synchronized
+    fun claimInterruptionReport(): Boolean {
+        if (interruptionReported) return false
+        interruptionReported = true
+        return true
+    }
+
     /** Runs the restart as root; replaced in tests. */
     internal var runAsRoot: (String) -> Boolean = ShellExecutor::run
 
@@ -76,6 +96,8 @@ object CodecMemoryGuard {
         restartPending = false
         restartUnavailable = false
         lastRestartAtMs = 0L
+        restartedAtMs = 0L
+        interruptionReported = true
         runAsRoot = ShellExecutor::run
     }
 
@@ -93,6 +115,8 @@ object CodecMemoryGuard {
             restartUnavailable = true
             return null
         }
+        restartedAtMs = System.currentTimeMillis()
+        interruptionReported = false
         Thread.sleep(1_000)
         val freedMb = ((memAvailableKb() ?: before) - before) / 1024
         Log.i(TAG, "restarted the video decoder service, freed ~$freedMb MB")

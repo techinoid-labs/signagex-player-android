@@ -371,7 +371,8 @@ class PlayerViewModel @Inject constructor(
             Log.i(TAG, "player stopped by CMS (reason=${data.reason}) — cache left intact")
             logManager.addLog(
                 "player_logs",
-                "Player stopped by CMS (reason=${data.reason ?: "unspecified"})",
+                "Playback paused by SignageX: ${stopReasonText(data.reason)} " +
+                    "The screen resumes on its own once this is resolved.",
                 LogLevel.WARNING,
                 "",
             )
@@ -669,8 +670,9 @@ class PlayerViewModel @Inject constructor(
                 if (freedMb != null) {
                     logManager.addLog(
                         "player_logs",
-                        "Freed ~$freedMb MB held by the video decoder service (low memory)",
-                        LogLevel.WARNING,
+                        "Freed $freedMb MB of memory held by the screen's video decoder, so playback " +
+                            "stays smooth. Videos on screen may restart for a moment.",
+                        LogLevel.INFO,
                         "",
                     )
                 }
@@ -802,6 +804,17 @@ class PlayerViewModel @Inject constructor(
         return isPaused
     }
 
+
+    /** The stop reason (PLAYER_STOP_REASON_CONTRACT) in plain words for the CMS events tab. */
+    private fun stopReasonText(reason: String?): String = when (reason?.trim()?.lowercase()) {
+        "licence_removed", "license_removed" -> "this screen's licence was removed."
+        "org_expired" -> "the account's subscription has expired."
+        "demo_expired" -> "the account's free trial has ended."
+        "org_inactive" -> "the account is suspended."
+        "org_suspended" -> "the provider account needs attention."
+        null, "" -> "no reason was given."
+        else -> "reason \"$reason\"."
+    }
 
     /** How long a campaign stays on screen: its length in whole seconds, 30 when missing or 0. */
     private fun campaignSeconds(campaign: com.signagex.ai.domain.model.campaign.Campaign?): Int =
