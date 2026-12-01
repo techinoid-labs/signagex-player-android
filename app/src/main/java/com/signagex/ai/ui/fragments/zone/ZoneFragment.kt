@@ -79,6 +79,19 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private var pendingContentTracker: ContentPlayTracker? = null
     private var mCampaignResolution: Resolution = Resolution(1280, 720)
 
+    /**
+     * The zone boxes of the campaign item on screen. A campaign in a playlist draws them on
+     * top of [mainFrameLayout]'s own content, so they are taken down when the zone moves on.
+     */
+    private val nestedContainers = mutableListOf<View>()
+    private var nestedLoadJob: Job? = null
+
+    /** The campaign item those boxes belong to, so a campaign that plays again is not rebuilt. */
+    private var shownCampaignItemId: String? = null
+
+    /** Bumped whenever the item changes: a nested layout still waiting for a layout pass is dropped. */
+    private var nestedGeneration = 0
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
     ): View? {
@@ -124,6 +137,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         contentPopHeartbeatJob = null
         stopRequestJob?.cancel()
         stopRequestJob = null
+        nestedLoadJob = null
+        nestedContainers.clear()
+        shownCampaignItemId = null
         finalizeAdPlayOnExit()
         // Report whatever was in-flight rather than silently discarding it.
         finalizeContentPlay()
@@ -178,15 +194,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
         var waitingOnFrequency = false
         while (skippedCount < playlistSize) {
             val mediaItem = mMediaPlaylist.getNextMedia()
-            removeAllFragments(childFragmentManager)
-            // Finalize previous content play before starting new one
-            contentPopHeartbeatJob?.cancel()
-            finalizeContentPlay()
-            pendingAdPlay = null
+            val isCampaignItem =
+                mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN
 
-            // SGX-056: honour the item's own schedule. The CMS sends `schedule.restrictions`
-            // on every media item and the player used to ignore them completely — an item
-            // scheduled for a window played around the clock.
+            // SGX-056: honour the item's own schedule (dates, times, device tags...). Checked
+            // before anything is taken off screen, so skipping an item costs nothing.
             if (!isMediaScheduled(mediaItem)) {
                 Log.i(
                     TAG,
@@ -197,9 +209,29 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 continue
             }
 
-            if (mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN) {
-                reportNowPlaying(mediaItem, null)
-                handleNestedZones(mediaItem.zones.orEmpty(), parentCampaign, mediaItem.canvas)
+            // The campaign on screen comes round again (everything else is skipped right now):
+            // it keeps running rather than restarting every few seconds.
+            if (isCampaignItem && mediaItem.id == shownCampaignItemId && nestedContainers.isNotEmpty()) {
+                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
+                setDuration(if (playlistSize > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
+                return
+            }
+
+            clearZone()
+
+            if (isCampaignItem) {
+                val zones = mediaItem.zones.orEmpty()
+                if (zones.isEmpty()) {
+                    Log.w(TAG, "campaign item ${mediaItem.id} in zone ${parentCampaign.id} has no zones — trying next item")
+                    skippedCount++
+                    continue
+                }
+                handleNestedZones(zones, parentCampaign, mediaItem.canvas)
+                shownCampaignItemId = mediaItem.id
+                // Timed like any other item. It had no timer, so a playlist that reached a
+                // campaign stayed on it for good and the items after it never played.
+                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
+                setDuration(if (playlistSize > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
                 return
             }
 
@@ -253,14 +285,14 @@ class ZoneFragment : Fragment(), IPlaylistController {
                         skippedCount++
                         continue
                     }
-                    reportNowPlaying(mediaItem, (mediaItem.settings?.duration ?: 10).takeIf { playlistSize > 1 })
+                    reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
                     if (playlistSize == 1) {
                         // Single-item playlist never re-enters this loop, so there's no
                         // natural point to finalize the play. Flush it periodically instead.
                         setDuration(Int.MAX_VALUE, parentCampaign)
                         startContentPopHeartbeat()
                     } else {
-                        setDuration(mediaItem.settings?.duration ?: 10, parentCampaign)
+                        setDuration(itemSeconds(mediaItem), parentCampaign)
                     }
                     return
                 }
@@ -271,6 +303,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
         // item outside its schedule. Without a retry the zone stays blank until the campaign
         // itself changes, so a window that opens in five minutes would never be noticed.
         Log.w(TAG, "all media skipped or unavailable in zone ${parentCampaign.id} — retrying later")
+        // Nothing may play: whatever was on screen goes (its window closed, its tag was removed).
+        clearZone()
         durationJob?.cancel()
         val retryMs = if (waitingOnFrequency) FREQUENCY_RETRY_MS else EMPTY_ZONE_RETRY_MS
         durationJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
@@ -409,11 +443,71 @@ class ZoneFragment : Fragment(), IPlaylistController {
             return
         }
 
+        val generation = nestedGeneration
         mainFrameLayout.doOnLayout {
             if (!isAdded || activity == null) return@doOnLayout
+            // The zone moved on before its first layout pass: this campaign is no longer shown.
+            if (generation != nestedGeneration) return@doOnLayout
             layoutNestedZones(nestedZones, parentCampaign, nestedCanvas)
         }
     }
+
+    /** Takes the current item off screen and reports its proof of play. */
+    private fun clearZone() {
+        removeAllFragments(childFragmentManager)
+        clearNestedZones()
+        contentPopHeartbeatJob?.cancel()
+        finalizeContentPlay()
+        pendingAdPlay = null
+    }
+
+    /**
+     * Takes the campaign item's zone boxes and their players off screen. Without this the
+     * boxes of a campaign item stayed on top of the zone after it moved on, covering whatever
+     * came next.
+     */
+    private fun clearNestedZones() {
+        nestedGeneration++
+        nestedLoadJob?.cancel()
+        nestedLoadJob = null
+        shownCampaignItemId = null
+        if (nestedContainers.isEmpty()) return
+        val boxes = nestedContainers.toList()
+        nestedContainers.clear()
+        val ids = boxes.map { it.id }.toSet()
+        val fm = childFragmentManager
+        try {
+            // A nested zone queued but not yet added would otherwise arrive after its box is
+            // gone ("No view found for id"). Running the queue first puts it in the list below.
+            fm.executePendingTransactions()
+            val nested = fm.fragments.filter { it.id in ids }
+            if (nested.isNotEmpty()) {
+                val tx = fm.beginTransaction()
+                nested.forEach { tx.remove(it) }
+                // Now, so each nested zone reports its proof of play and stops its players
+                // before its box goes.
+                tx.commitNowAllowingStateLoss()
+            }
+            boxes.forEach { mainFrameLayout.removeView(it) }
+        } catch (e: IllegalStateException) {
+            // Called while the fragment manager is busy: remove once it is done.
+            Log.w(TAG, "nested zones removed after the current transaction: ${e.message}")
+            mainFrameLayout.post {
+                if (view == null) return@post
+                val left = fm.fragments.filter { it.id in ids }
+                if (left.isNotEmpty()) {
+                    val tx = fm.beginTransaction()
+                    left.forEach { tx.remove(it) }
+                    tx.commitNowAllowingStateLoss()
+                }
+                boxes.forEach { mainFrameLayout.removeView(it) }
+            }
+        }
+    }
+
+    /** How long an item stays. An item sent without a duration arrives as 0: that is the default, not "skip at once". */
+    private fun itemSeconds(mediaItem: MediaItem): Int =
+        mediaItem.settings?.duration?.takeIf { it > 0 } ?: DEFAULT_ITEM_SECONDS
 
     private fun layoutNestedZones(
         nestedZones: List<CampaignZone>,
@@ -460,6 +554,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 nestedCampaignWidth, nestedCampaignHeight,
             )
             mainFrameLayout.addView(zoneLayout)
+            nestedContainers.add(zoneLayout)
             // A rotation (or any resize of this zone) re-places the nested zones in it.
             com.signagex.ai.playlist.ZoneManager.followContainerSize(zoneLayout, mainFrameLayout) { w, h ->
                 com.signagex.ai.playlist.ZoneManager.placeNestedZone(
@@ -470,7 +565,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
 
         // SGX-041: Load zones SEQUENTIALLY in a single coroutine — delays cannot collapse
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+        nestedLoadJob?.cancel()
+        nestedLoadJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
             var previousZoneUsedDecoder = false
             for ((index, pair) in zoneLayouts.withIndex()) {
                 val (zone, layoutId) = pair
@@ -565,6 +661,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_PLAYBACK_REASON = "playback_reason"
         private const val ARG_MAIN_ZONE = "main_zone"
         private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
+
+        /** An item's length when the CMS sent none. */
+        private const val DEFAULT_ITEM_SECONDS = 10
 
         /** SGX-041: gap between two MediaCodec allocations, so they never land together. */
         private const val VIDEO_ZONE_STAGGER_MS = 2_000L

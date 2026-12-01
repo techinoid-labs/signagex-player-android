@@ -18,7 +18,6 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.signagex.ai.R
 import com.signagex.ai.data.AnimUtils.applyTransition
-import com.signagex.ai.data.MediaUtils.setMediaRatio
 import com.signagex.ai.domain.DefaultSettings
 import com.signagex.ai.ui.fragments.BaseFragment
 import com.signagex.ai.ui.fragments.exoplayer.ExoPlayerHelper.handleExoError
@@ -140,7 +139,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        val shouldSkipImmediately = handleExoError(error, logManager)
+        val shouldSkipImmediately = handleExoError(error, logManager, readableFileName(media?.mediaUrl))
         discardUnusableLocalFile(error)
 
         if (shouldSkipImmediately) {
@@ -170,6 +169,18 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
      * error means the file is fine and the hardware is not; deleting it would cause an endless
      * re-download of a video this device can never play.
      */
+    /**
+     * The video's file name for a log line people read: the last path part, decoded, without
+     * the id prefixes storage adds ("<uuid>-<uuid>-sample.mp4" -> "sample.mp4"). Null when
+     * nothing readable is left.
+     */
+    private fun readableFileName(url: String?): String? {
+        val last = url?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return null
+        val decoded = runCatching { java.net.URLDecoder.decode(last, "UTF-8") }.getOrDefault(last)
+        val uuid = Regex("^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-?)+")
+        return decoded.replace(uuid, "").trim().takeIf { it.isNotEmpty() }
+    }
+
     private fun discardUnusableLocalFile(error: PlaybackException) {
         val isFileUnusable = when (error.errorCode) {
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
@@ -226,7 +237,11 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
         setVolumeForExoPlayer(settings.volume.toInt())
         applyVideoFit(media?.settings?.ratio)
-        setMediaRatio(mPlayerView, media?.settings?.ratio)
+        // setMediaRatio used to run here too and gave the video view a fixed
+        // 1920x1080 px size for any stored ratio value (stretch_to_fill_region
+        // included), whatever the zone's size: in a smaller zone only the
+        // top-left of an oversized video showed. The view fills its zone and
+        // applyVideoFit decides how the frame fills the view.
     }
 
     /**
@@ -242,17 +257,15 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
      */
     @UnstableApi
     private fun applyVideoFit(ratio: String?) {
+        // Every video fills its zone: the content's owner matches it to the zone,
+        // and a mismatch must never leave bars. The CMS no longer offers a ratio;
+        // older stored "keep aspect ratio" / "fit" values (which letterboxed) are
+        // treated as stretch. Crop values still crop, which fills the zone too.
         mPlayerView.resizeMode = when (ratio) {
-            "keep_aspect_ratio_without_resizing", "fit_to_screen" ->
-                AspectRatioFrameLayout.RESIZE_MODE_FIT
-
-            "fit_region_height" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
-            "fit_region_width" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
-
             "fill_region", "crop_to_fill_region", "zoom_to_fill" ->
                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 
-            // "stretch_to_fill_region", "stretch_to_fit", and everything unset
+            // stretch, the old fit values, and everything unset
             else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
     }

@@ -58,13 +58,13 @@ class ImageFragment : BaseFragment() {
      * An explicit ratio chosen in the CMS still wins — this only decides the unset case.
      */
     private fun scaleTypeFor(ratio: String?): ImageView.ScaleType = when (ratio) {
-        "keep_aspect_ratio_without_resizing", "fit_to_screen",
-        "fit_region_height", "fit_region_width",
-        -> ImageView.ScaleType.FIT_CENTER
-
+        // Every image fills its zone (the content's owner matches it to the zone;
+        // a mismatch must never leave bars). The CMS no longer offers a ratio:
+        // older stored "keep aspect ratio" / "fit" values, which letterboxed, are
+        // treated as stretch. Crop values still crop, which fills the zone too.
         "fill_region", "crop_to_fill_region", "zoom_to_fill" -> ImageView.ScaleType.CENTER_CROP
 
-        // "stretch_to_fill_region", "stretch_to_fit", and everything unset
+        // stretch, the old fit values, and everything unset
         else -> ImageView.ScaleType.FIT_XY
     }
 
