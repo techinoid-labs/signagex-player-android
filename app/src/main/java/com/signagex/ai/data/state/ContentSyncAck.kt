@@ -53,9 +53,28 @@ object ContentSyncAck {
     // Reported as errors; a later successful pass acknowledges them again as ok.
     private val failedPushes = mutableListOf<Push>()
 
+    // Pushes of a publish held by the download policy (HeldPlaylist): no playback pass may
+    // acknowledge them until the publish is applied.
+    private val heldPushes = mutableListOf<Push>()
+
     @Synchronized
     fun expect(push: JSONObject) {
         pending += Push(push.optString("action"), push.syncId())
+    }
+
+    /** The publish just received is held: its push (and any it superseded) waits for [releaseHeld]. */
+    @Synchronized
+    fun holdPending() {
+        val campaigns = pending.filter { it.receivedAction == PUBLISH_CAMPAIGN }
+        heldPushes += campaigns
+        pending.removeAll(campaigns)
+    }
+
+    /** The held publish is applied now, or a newer one replaced it: the next pass acknowledges them. */
+    @Synchronized
+    fun releaseHeld() {
+        pending += heldPushes
+        heldPushes.clear()
     }
 
     fun applied(context: Context) = broadcast(context, null)

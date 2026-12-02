@@ -15,6 +15,8 @@ import com.signagex.ai.data.repository.SharedPrefsHelper
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_DETAILS
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_INTERACTIVITY
 import com.signagex.ai.data.repository.SharedPrefsHelper.Companion.PREF_DEVICE_PLAYLIST
+import com.signagex.ai.data.state.ContentSyncAck
+import com.signagex.ai.data.state.HeldPlaylist
 import com.signagex.ai.data.state.PlayerStateStore
 import com.signagex.ai.data.service.AccessibilityEvents
 import com.signagex.ai.data.service.GestureDispatchService
@@ -137,6 +139,54 @@ class MqttMessageManager(val context: Context) {
             Log.i(TAG, "playlist unchanged — not restarting playback")
             return
         }
+        // Connectivity: while downloads are not allowed, a publish that needs files this screen
+        // does not have waits (HeldPlaylist); the screen keeps playing what it has.
+        if (!com.signagex.ai.data.settings.PlayerConfig.downloadsAllowed(context)) {
+            val missing = missingFiles(payload)
+            if (HeldPlaylist.shouldHold(downloadsAllowed = false, missingFiles = missing)) {
+                mPref.putString(HeldPlaylist.PREF_HELD_PLAYLIST, payload)
+                ContentSyncAck.holdPending()
+                Log.i(TAG, "new content held: $missing file(s) to download, downloads not allowed now")
+                log?.invoke(
+                    "New content waits: downloads are not allowed now (data saving, download schedule or " +
+                        "network restriction). The screen keeps playing what it has and switches once they are.",
+                )
+                return
+            }
+        }
+        // Applied now: an older held publish is obsolete, and this pass acknowledges it too.
+        mPref.putString(HeldPlaylist.PREF_HELD_PLAYLIST, "")
+        ContentSyncAck.releaseHeld()
+        applyPlaylist(payload)
+    }
+
+    /** CMS Events lines from here (set by MqttClientService). */
+    var log: ((String) -> Unit)? = null
+
+    /** Files of the payload's playing (not paused) campaigns that are not on the screen yet. */
+    private fun missingFiles(payload: String): Int = try {
+        val campaigns = com.signagex.ai.playlist.CampaignCycler().apply { parse(payload) }.getCampaignList()
+        com.signagex.ai.ui.fragments.download.DownloadHelper.getDownloadableMedia(campaigns, context).size
+    } catch (e: Exception) {
+        Log.w(TAG, "could not list the new content's files: ${e.message}")
+        0
+    }
+
+    /**
+     * Downloads are allowed again: the held publish (if any) becomes the playlist and playback
+     * picks it up exactly like a fresh publish. Returns whether there was one.
+     */
+    fun releaseHeldPlaylist(): Boolean {
+        val held = mPref.getString(HeldPlaylist.PREF_HELD_PLAYLIST)
+        if (held.isNullOrEmpty()) return false
+        mPref.putString(HeldPlaylist.PREF_HELD_PLAYLIST, "")
+        ContentSyncAck.releaseHeld()
+        Log.i(TAG, "downloads allowed: applying the held content")
+        applyPlaylist(held)
+        return true
+    }
+
+    private fun applyPlaylist(payload: String) {
         mPref.putString(PREF_DEVICE_PLAYLIST, payload)
         // Remember which pairing this playlist belongs to, so a screen later paired to another
         // organisation drops it instead of playing it there (see PlaylistOwner).

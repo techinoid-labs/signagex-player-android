@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.signagex.ai.domain.OffHoursContent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,11 +39,32 @@ object OffHoursMedia {
         return File(File(context.filesDir, DIR), "$id.$ext")
     }
 
-    /** The local file, downloading it first if needed. Null when it cannot be had right now. */
-    suspend fun localFile(context: Context, content: OffHoursContent?): File? = withContext(Dispatchers.IO) {
+    /** One download at a time: the off-hours screen and the settings report may both ask. */
+    private val lock = Mutex()
+
+    /** The copy on disk, or null when there is none yet (nothing is downloaded). */
+    fun cachedFile(context: Context, content: OffHoursContent?): File? {
+        if (content?.url?.startsWith("http", ignoreCase = true) != true) return null
+        return fileFor(context, content).takeIf { it.exists() && it.length() > 0 }
+    }
+
+    /**
+     * The local file, downloading it first if needed. Null when it cannot be had right now.
+     * [allowDownload] false (Connectivity: download window, network restriction, data saving)
+     * only returns a copy already on disk: new content downloads only when allowed.
+     */
+    suspend fun localFile(
+        context: Context,
+        content: OffHoursContent?,
+        allowDownload: Boolean = PlayerConfig.downloadsAllowed(context),
+    ): File? = withContext(Dispatchers.IO) { lock.withLock {
         val url = content?.url?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@withContext null
         val target = fileFor(context, content)
         if (target.exists() && target.length() > 0) return@withContext target
+        if (!allowDownload) {
+            Log.i(TAG, "not downloading the off-hours content now: downloads are not allowed")
+            return@withContext null
+        }
 
         target.parentFile?.let { dir ->
             dir.mkdirs()
@@ -67,5 +90,5 @@ object OffHoursMedia {
             partial.delete()
             null
         }
-    }
+    } }
 }

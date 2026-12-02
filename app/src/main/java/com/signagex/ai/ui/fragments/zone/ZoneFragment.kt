@@ -40,6 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.signagex.ai.utils.LogLevel
+import com.signagex.ai.playlist.PausedItems
 
 @AndroidEntryPoint
 class ZoneFragment : Fragment(), IPlaylistController {
@@ -58,6 +60,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     @Inject
     lateinit var nowPlayingReporter: NowPlayingReporter
+
+    @Inject
+    lateinit var logManager: com.signagex.ai.utils.LogQueueManager
 
     /** The layout's first top-level zone: the one whose items `now_playing` reports. */
     private var isMainZone = false
@@ -91,6 +96,10 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     /** Bumped whenever the item changes: a nested layout still waiting for a layout pass is dropped. */
     private var nestedGeneration = 0
+
+    /** P16: whether the zone has an item that is not paused, and how many take turns. */
+    private var zoneHasPlaying = true
+    private var playingCount = 0
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
@@ -171,6 +180,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
         this.mParentCampaign = campaignZone
         mMediaPlaylist.initMediaPlaylist(campaignZone.mediaItems)
+        zoneHasPlaying = PausedItems.anyPlaying(campaignZone.mediaItems)
+        playingCount = PausedItems.playingCount(campaignZone.mediaItems)
 
         Log.d(TAG, "zoneFragment handle zone ${mMediaPlaylist.getMediaItemSize()}")
 
@@ -187,6 +198,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
             Log.w(TAG, "empty playlist, nothing to play")
             return
         }
+        // Items that take turns (paused ones do not): decides whether an item is timed.
+        val turns = playingCount
 
         var skippedCount = 0
         // An ad that is only waiting for its spacing must be looked at again soon: in a zone
@@ -196,6 +209,13 @@ class ZoneFragment : Fragment(), IPlaylistController {
             val mediaItem = mMediaPlaylist.getNextMedia()
             val isCampaignItem =
                 mediaItem.mediaType == NESTED_CAMPAIGN || mediaItem.mediaType == MEDIA_TYPE_CAMPAIGN
+
+            // P16: an item paused in the playlist editor does not play.
+            if (PausedItems.skip(mediaItem, zoneHasPlaying)) {
+                Log.i(TAG, "media ${mediaItem.id} in zone ${parentCampaign.id} is paused — trying next item")
+                skippedCount++
+                continue
+            }
 
             // SGX-056: honour the item's own schedule (dates, times, device tags...). Checked
             // before anything is taken off screen, so skipping an item costs nothing.
@@ -212,8 +232,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
             // The campaign on screen comes round again (everything else is skipped right now):
             // it keeps running rather than restarting every few seconds.
             if (isCampaignItem && mediaItem.id == shownCampaignItemId && nestedContainers.isNotEmpty()) {
-                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
-                setDuration(if (playlistSize > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
+                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { turns > 1 })
+                setDuration(if (turns > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
                 return
             }
 
@@ -230,8 +250,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 shownCampaignItemId = mediaItem.id
                 // Timed like any other item. It had no timer, so a playlist that reached a
                 // campaign stayed on it for good and the items after it never played.
-                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
-                setDuration(if (playlistSize > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
+                reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { turns > 1 })
+                setDuration(if (turns > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
                 return
             }
 
@@ -272,7 +292,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     // play that is reported and counted, and the next run checks the ad's
                     // schedule and frequency again. An untimed ad stayed on screen forever
                     // and never produced a proof of play.
-                    reportNowPlaying(play.resolvedMedia, play.durationSeconds.takeIf { playlistSize > 1 })
+                    reportNowPlaying(play.resolvedMedia, play.durationSeconds.takeIf { turns > 1 })
                     setDuration(play.durationSeconds.coerceAtLeast(1), parentCampaign)
                     return
                 }
@@ -285,8 +305,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
                         skippedCount++
                         continue
                     }
-                    reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { playlistSize > 1 })
-                    if (playlistSize == 1) {
+                    reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { turns > 1 })
+                    if (turns == 1) {
                         // Single-item playlist never re-enters this loop, so there's no
                         // natural point to finalize the play. Flush it periodically instead.
                         setDuration(Int.MAX_VALUE, parentCampaign)
@@ -406,6 +426,16 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 "no renderer for '${mediaItem.mediaType}' in zone " +
                     "${mParentCampaign.id} — skipping ${mediaItem.mediaUrl}",
             )
+            // P19: say so in the CMS events, once per item, instead of skipping silently.
+            if (reportedNoRenderer.add("${mediaItem.id}|${mediaItem.mediaType}")) {
+                logManager.addLog(
+                    "player_logs",
+                    "Skipped an item this player cannot show (type ${(mediaItem.mediaType as String?)?.takeIf { it.isNotBlank() } ?: "unknown"}): " +
+                        "the next item plays instead.",
+                    LogLevel.WARNING,
+                    "",
+                )
+            }
             return false
         }
 
@@ -670,6 +700,10 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
         /** SGX-056: how often a zone with nothing playable re-checks. Matches the campaign scheduler's tick. */
         private const val EMPTY_ZONE_RETRY_MS = 30_000L
+
+        /** Items already reported as unplayable (P19): one CMS line each per process. */
+        private val reportedNoRenderer: MutableSet<String> =
+            java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
         /** How soon a zone whose only ad is waiting for its spacing looks again. */
         private const val FREQUENCY_RETRY_MS = 5_000L

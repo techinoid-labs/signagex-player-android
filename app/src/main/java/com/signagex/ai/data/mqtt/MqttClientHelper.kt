@@ -35,6 +35,28 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     private var timeConnectedStart = 0L
 
 
+    /**
+     * The current connection's presence session (see PresenceStatus): in the Last Will of the
+     * connect options and in every `online`. Rotated when the connection is lost, before the
+     * automatic reconnect reads the options again, so each connection's Last Will names it.
+     */
+    @Volatile private var session: String = PresenceStatus.newSession()
+    private var connectOptions: MqttConnectOptions? = null
+
+    /** The `online` status for the current connection. */
+    fun onlineStatus(): String = PresenceStatus.online(session, System.currentTimeMillis()).toString()
+
+    /** A new session and its Last Will on [options] (read by the next connect or reconnect). */
+    private fun armWill(options: MqttConnectOptions, topic: String) {
+        session = PresenceStatus.newSession()
+        options.setWill(
+            topic.plus("/player_status"),
+            PresenceStatus.offlineWill(session, System.currentTimeMillis()).toString().toByteArray(),
+            1,
+            true,
+        )
+    }
+
     // SGX-039: Track retry state for initial connection
     private var initialRetryCount = 0
     private val maxInitialRetries = 5
@@ -82,11 +104,10 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     socketFactory = TlsCompat.mqttSocketFactory(java.net.URI(BROKER_URL).host)
                 }
 
-                // Define LWT message for when the device goes offline unexpectedly
-                val jsonObject = JSONObject()
-                jsonObject.put("status", "offline")
-                setWill(topic.plus("/player_status"), jsonObject.toString().toByteArray(), 1, true)
+                // Last Will for when the device goes offline unexpectedly, naming this session.
+                armWill(this, topic)
             }
+            this.connectOptions = connectOptions
 
             client?.setCallback(object : MqttCallbackExtended {
                 override fun connectComplete(reconnect: Boolean, serverURI: String?) {
@@ -97,9 +118,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.connected(reconnect)
                     initialRetryCount = 0  // Reset retry counter on successful connect
 
-                    val jsonObject = JSONObject()
-                    jsonObject.put("status", "online")
-                    publish(topic.plus("/player_status"), jsonObject.toString())
+                    publish(topic.plus("/player_status"), onlineStatus())
 
                     // Callback when connected
                     onConnected()
@@ -116,6 +135,10 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     isConnected = false
                     frameInFlight.set(false)
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.disconnected(cause)
+                    // The automatic reconnect reuses these options: give it a new session, so
+                    // this dead connection's Last Will (published by the broker later, maybe
+                    // after the reconnect's `online`) cannot mark the screen offline.
+                    connectOptions?.let { armWill(it, topic) }
                     onConnectionLost(cause)
                 }
 

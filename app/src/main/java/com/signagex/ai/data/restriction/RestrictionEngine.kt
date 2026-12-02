@@ -179,7 +179,8 @@ class RestrictionEngine {
                     "tz=${TimeZone.getDefault().id}, tags=${context.tags}"
             )
 
-            restrictions.all { restriction ->
+            // AND within a group, OR between groups (logic_operator; see RestrictionLogic).
+            RestrictionLogic.passes(restrictions) { restriction ->
                 evaluateRestriction(restriction, currentDate, currentTime, context).also { result ->
                     if (!result) {
                         Log.d(TAG, "Restriction failed: type=${restriction.type}, operator=${restriction.operator}, values=${restriction.values}")
