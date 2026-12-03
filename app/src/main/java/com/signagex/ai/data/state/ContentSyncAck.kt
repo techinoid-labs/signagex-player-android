@@ -77,6 +77,33 @@ object ContentSyncAck {
         heldPushes.clear()
     }
 
+    /**
+     * The publish just received was skipped as unchanged (a re-send, or the broker's retained copy
+     * replayed on reconnect, of the playlist already playing): no playback pass will follow for
+     * it, so it must not stay waiting and be acknowledged by an unrelated later pass.
+     *
+     * Returns the `ok` acknowledgement to publish now, or null when the CMS should not be told
+     * "ok" for it yet:
+     * - a pass is still applying an earlier push of this content: that pass acknowledges it too;
+     * - a newer publish is held (downloads not allowed): the screen is not on the latest content,
+     *   so it is dropped; the held publish is acknowledged when it is applied;
+     * - the last pass failed: it joins the failed pushes, acknowledged ok by the next good pass.
+     */
+    @Synchronized
+    fun unchanged(): JSONObject? {
+        val index = pending.indexOfLast { it.receivedAction == PUBLISH_CAMPAIGN }
+        if (index < 0) return null
+        val passUnderWay = pending.withIndex().any { (i, p) -> i != index && p.receivedAction == PUBLISH_CAMPAIGN }
+        if (passUnderWay) return null
+        val push = pending.removeAt(index)
+        if (heldPushes.isNotEmpty()) return null
+        if (failedPushes.isNotEmpty()) {
+            failedPushes += push
+            return null
+        }
+        return build(push.receivedAction, push.syncId, null)
+    }
+
     fun applied(context: Context) = broadcast(context, null)
 
     fun failed(context: Context, error: String) = broadcast(context, error)

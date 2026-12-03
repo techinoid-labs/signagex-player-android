@@ -155,7 +155,9 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         if (json.optString("action") == "android_ota_v1" && message?.isRetained == true) return
                         // The CMS publishes action_reboot retained, so the broker hands it over
                         // again after the reboot it caused. Mark it; the service decides.
-                        if (json.optString("action") == "action_reboot" && message?.isRetained == true) {
+                        // The same for publish_campaign, replayed on every reconnect: an unchanged
+                        // replay must not restart playback (PlaylistReplay).
+                        if (json.optString("action") in RETAINED_TAGGED_ACTIONS && message?.isRetained == true) {
                             onMessageReceived(topic!!, json.put(com.signagex.ai.data.mqtt.MqttMessageManager.RETAINED_FLAG, true).toString())
                             return
                         }
@@ -276,15 +278,17 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     }
 
     /**
-     * @param retained false for one-off events (`app_event`, `player_attributes`): a retained
-     *        copy would be redelivered to every new subscriber of the topic.
+     * @param retained null (default): retained only on `{code}/player_status` (MqttRetainPolicy).
+     *        Everything else on `{code}` is NOT retained: a retained copy replaced the CMS's
+     *        retained publish_campaign / action_delete there. Pass true only where a retained copy
+     *        is the point (the remote view v2 hello).
      */
     fun publish(
         topic: String,
         message: String,
         onSuccess: () -> Unit,
         onFailed: () -> Unit,
-        retained: Boolean = true,
+        retained: Boolean? = null,
     ) {
         try {
             if (isConnected && client != null) {
@@ -292,7 +296,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    retained,
+                    MqttRetainPolicy.retain(topic, retained),
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {
@@ -316,14 +320,15 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         }
     }
 
-    fun publish(topic: String, message: String, retained: Boolean = true) {
+    /** @param retained see the overload above: null = retained only on `{code}/player_status`. */
+    fun publish(topic: String, message: String, retained: Boolean? = null) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    retained,
+                    MqttRetainPolicy.retain(topic, retained),
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {
@@ -488,5 +493,8 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
         // SGX: Flavor-aware broker URL — production vs staging resolved at build time
         private val BROKER_URL = BuildConfig.MQTT_BROKER_URL
+
+        /** CMS messages handed on with MqttMessageManager.RETAINED_FLAG when the broker replays them. */
+        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign")
     }
 }

@@ -249,6 +249,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         mqttMessageManager = MqttMessageManager(this).also { manager ->
             manager.log = { line -> logManager.addLog("player_logs", line, com.signagex.ai.utils.LogLevel.INFO, "") }
+            manager.syncAck = { ack -> publishSyncAck(ack) }
         }
         playerInformation = PlayerInformation(this)
         com.signagex.ai.data.settings.PlayerConfig.onUpdate = ::reportConfiguration

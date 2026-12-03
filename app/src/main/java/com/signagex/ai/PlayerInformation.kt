@@ -197,7 +197,11 @@ class PlayerInformation(private val context: Context) {
      * two can never disagree about the shape of these fields.
      */
     fun mergeContentState(target: JSONObject): JSONObject {
-        val state = playerStateStore.toJson()
+        // Left out while a publish is held (see HeldPlaylist.reportableContentState).
+        val held = !com.signagex.ai.data.repository.SharedPrefsHelper(context)
+            .getString(com.signagex.ai.data.state.HeldPlaylist.PREF_HELD_PLAYLIST).isNullOrEmpty()
+        val state = com.signagex.ai.data.state.HeldPlaylist
+            .reportableContentState(playerStateStore.toJson(), held)
         for (key in state.keys()) target.put(key, state.get(key))
         return target
     }

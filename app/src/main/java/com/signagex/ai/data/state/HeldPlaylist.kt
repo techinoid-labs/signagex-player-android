@@ -1,5 +1,7 @@
 package com.signagex.ai.data.state
 
+import org.json.JSONObject
+
 /**
  * Connectivity (content_update_interval): data saving mode, the download schedule and the
  * Wi-Fi / wired restriction mean "new content downloads only when allowed; until then the device
@@ -26,4 +28,18 @@ object HeldPlaylist {
     /** Hold this publish? Only while downloads are not allowed and it needs a missing file. */
     fun shouldHold(downloadsAllowed: Boolean, missingFiles: Int): Boolean =
         !downloadsAllowed && missingFiles > 0
+
+    /**
+     * The content-state fields (content_change_at, content_synced_at, sync status / file counts)
+     * that `player_details` / `player_state` may carry, given whether a publish is held now.
+     *
+     * While one is held these fields describe the OLD content the screen keeps playing. The
+     * backend stamps content_change_at itself when it publishes; a snapshot carrying the older
+     * value of the held content used to overwrite that stamp, so the CMS read "Synced" on the
+     * previous sync while the new content waited, and the real acknowledgement sent when the held
+     * publish was applied was then ignored. So while held they are left out entirely: the CMS keeps
+     * what it has. Once the held publish is applied they are reported again, as before.
+     */
+    fun reportableContentState(state: JSONObject, held: Boolean): JSONObject =
+        if (held) JSONObject() else state
 }

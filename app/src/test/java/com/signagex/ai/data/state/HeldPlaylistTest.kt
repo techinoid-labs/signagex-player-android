@@ -19,6 +19,20 @@ class HeldPlaylistTest {
     }
 
     @Test
+    fun `while a publish is held, player_details carries no content state`() {
+        val state = JSONObject()
+            .put("content_change_at", "2026-12-01T08:00:00.000Z")
+            .put("content_synced_at", "2026-12-01T08:01:00.000Z")
+            .put("content_sync_status", "complete")
+
+        val held = HeldPlaylist.reportableContentState(state, held = true)
+        assertEquals("the CMS keeps its own publish stamp", 0, held.length())
+
+        val applied = HeldPlaylist.reportableContentState(state, held = false)
+        assertEquals("reported as before once applied", state.toString(), applied.toString())
+    }
+
+    @Test
     fun `held only while downloads are not allowed and a file is missing`() {
         assertTrue(HeldPlaylist.shouldHold(downloadsAllowed = false, missingFiles = 3))
         assertFalse("every file on the screen: applies at once", HeldPlaylist.shouldHold(false, 0))

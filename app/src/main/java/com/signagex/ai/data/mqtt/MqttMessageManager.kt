@@ -33,7 +33,10 @@ class MqttMessageManager(val context: Context) {
         /** Broadcast when a fresh `create_interactivity` payload has been cached. */
         const val INTERACTIVITY_RECEIVED = "com.signagex.INTERACTIVITY_RECEIVED"
 
-        /** Added by MqttClientHelper to an `action_reboot` the broker replayed (retained). */
+        /**
+         * Added by MqttClientHelper to an `action_reboot` or `publish_campaign` the broker
+         * replayed (retained). A replayed publish of the cached playlist is skipped (PlaylistReplay).
+         */
         const val RETAINED_FLAG = "_retained"
 
         /** A remote `send_text` that is really a key trigger. Carries [EXTRA_KEY]. */
@@ -131,12 +134,23 @@ class MqttMessageManager(val context: Context) {
         }
 
         Log.d(TAG, "No interactivity data found.")
+        // Set by MqttClientHelper on the broker's retained copy; not part of the playlist.
+        val retained = jsonObject.optBoolean(RETAINED_FLAG, false)
+        jsonObject.remove(RETAINED_FLAG)
         val payload = jsonObject.toString()
         // A backend re-send (`resend: true`: coming online, or the periodic content sync from
-        // Connectivity → content update interval) of the playlist the screen already holds.
-        // Acting on it would restart playback every interval. Real publishes never skip.
-        if (jsonObject.optBoolean("resend") && isSamePlaylist(mPref.getString(PREF_DEVICE_PLAYLIST), data)) {
-            Log.i(TAG, "playlist unchanged — not restarting playback")
+        // Connectivity → content update interval), or the broker replaying the retained publish
+        // on a reconnect, of the playlist the screen already holds. Acting on it would restart
+        // playback every interval / reconnect. Real publishes, and replays that differ, apply.
+        if (PlaylistReplay.skipUnchanged(
+                resend = jsonObject.optBoolean("resend"),
+                retained = retained,
+                samePlaylist = PlaylistReplay.samePlaylist(mPref.getString(PREF_DEVICE_PLAYLIST), data),
+            )
+        ) {
+            Log.i(TAG, "playlist unchanged (${if (retained) "retained replay" else "re-send"}) — not restarting playback")
+            // No pass follows, so its content_synced must not wait for one (ContentSyncAck.unchanged).
+            ContentSyncAck.unchanged()?.let { ack -> syncAck?.invoke(ack) }
             return
         }
         // Connectivity: while downloads are not allowed, a publish that needs files this screen
@@ -162,6 +176,9 @@ class MqttMessageManager(val context: Context) {
 
     /** CMS Events lines from here (set by MqttClientService). */
     var log: ((String) -> Unit)? = null
+
+    /** Publishes a `content_synced` acknowledgement (set by MqttClientService). */
+    var syncAck: ((JSONObject) -> Unit)? = null
 
     /** Files of the payload's playing (not paused) campaigns that are not on the screen yet. */
     private fun missingFiles(payload: String): Int = try {
@@ -202,17 +219,6 @@ class MqttMessageManager(val context: Context) {
         // arrival would turn the CMS column into "last push received at".
         playerStateStore.onPlaylistReceived(payload)
         sendBroadCast()
-    }
-
-    /** Same campaigns as the cached payload — the envelope (ids, timestamps) may differ. */
-    private fun isSamePlaylist(cached: String?, data: JSONObject): Boolean {
-        if (cached.isNullOrEmpty()) return false
-        return try {
-            val old = JSONObject(cached).optJSONObject("data") ?: return false
-            old.optJSONArray("playerCampaigns")?.toString() == data.optJSONArray("playerCampaigns")?.toString()
-        } catch (e: Exception) {
-            false
-        }
     }
 
     private fun sendBroadCast() {
