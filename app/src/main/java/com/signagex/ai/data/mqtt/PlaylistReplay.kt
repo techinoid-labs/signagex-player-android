@@ -10,15 +10,31 @@ import org.json.JSONObject
  * on the broker, so this rarely happened; now that they are not retained (see [MqttRetainPolicy])
  * it happens on every reconnect, and applying it restarted every zone from its first item.
  *
- * Skipped (playback continues): a backend re-send (`resend: true`) or a broker replay (tagged
- * [MqttMessageManager.RETAINED_FLAG] by MqttClientHelper) whose campaigns equal the cached ones.
- * Applied as before: any real publish, and a replay that differs (the screen missed it while
- * offline).
+ * Skipped (playback continues): any publish whose campaigns equal the cached ones — a backend
+ * re-send (`resend: true`), a broker replay (tagged [MqttMessageManager.RETAINED_FLAG] by
+ * MqttClientHelper), or a plain republish of identical content (a live Photo Wall re-published at
+ * an event boundary would otherwise reload its page). Same rule as Windows, Tizen and Chrome.
+ * Applied: anything that differs from what the screen holds, and a plain republish while the
+ * screen is not complete (last pass failed, or files missing) — republishing is how someone
+ * retries a screen whose download failed, so it must still start a pass then.
  */
 object PlaylistReplay {
 
-    fun skipUnchanged(resend: Boolean, retained: Boolean, samePlaylist: Boolean): Boolean =
-        (resend || retained) && samePlaylist
+    fun skipUnchanged(
+        resend: Boolean,
+        retained: Boolean,
+        samePlaylist: Boolean,
+        screenComplete: () -> Boolean,
+    ): Boolean = samePlaylist && (resend || retained || screenComplete())
+
+    /**
+     * A NEW publish (not a re-send or broker replay) equal to what the screen shows, while a
+     * different publish is held under data saving: the held one is superseded and must be dropped,
+     * or it would be applied later over the content the CMS last sent. Re-sends and replays leave
+     * the held publish alone — they repeat old state, they don't replace the newer held one.
+     */
+    fun dropsHeld(resend: Boolean, retained: Boolean, heldWaiting: Boolean): Boolean =
+        heldWaiting && !resend && !retained
 
     /** Same campaigns as the cached payload — the envelope (ids, timestamps, flags) may differ. */
     fun samePlaylist(cached: String?, data: JSONObject): Boolean {

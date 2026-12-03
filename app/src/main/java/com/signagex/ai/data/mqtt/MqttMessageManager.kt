@@ -138,17 +138,28 @@ class MqttMessageManager(val context: Context) {
         val retained = jsonObject.optBoolean(RETAINED_FLAG, false)
         jsonObject.remove(RETAINED_FLAG)
         val payload = jsonObject.toString()
-        // A backend re-send (`resend: true`: coming online, or the periodic content sync from
-        // Connectivity → content update interval), or the broker replaying the retained publish
-        // on a reconnect, of the playlist the screen already holds. Acting on it would restart
-        // playback every interval / reconnect. Real publishes, and replays that differ, apply.
+        // The playlist the screen already holds, sent again: a backend re-send (`resend: true`), the
+        // broker replaying the retained publish on a reconnect, or a plain republish of identical
+        // content (e.g. a live Photo Wall re-published at an event boundary). Acting on it would
+        // restart playback and reload web pages, so it is skipped, as on Windows, Tizen and Chrome.
+        val resend = jsonObject.optBoolean("resend")
         if (PlaylistReplay.skipUnchanged(
-                resend = jsonObject.optBoolean("resend"),
+                resend = resend,
                 retained = retained,
                 samePlaylist = PlaylistReplay.samePlaylist(mPref.getString(PREF_DEVICE_PLAYLIST), data),
+                screenComplete = { !ContentSyncAck.lastPassFailed() && missingFiles(payload) == 0 },
             )
         ) {
-            Log.i(TAG, "playlist unchanged (${if (retained) "retained replay" else "re-send"}) — not restarting playback")
+            val kind = if (retained) "retained replay" else if (resend) "re-send" else "republish"
+            Log.i(TAG, "playlist unchanged ($kind) — not restarting playback")
+            if (PlaylistReplay.dropsHeld(resend = resend, retained = retained, heldWaiting = !mPref.getString(HeldPlaylist.PREF_HELD_PLAYLIST).isNullOrEmpty())) {
+                // A new publish of what the screen already shows supersedes a held one: drop it,
+                // so it is not applied later over this content, and confirm the pushes now.
+                mPref.putString(HeldPlaylist.PREF_HELD_PLAYLIST, "")
+                Log.i(TAG, "held content dropped: a newer publish keeps the current content")
+                ContentSyncAck.supersedeHeld().forEach { ack -> syncAck?.invoke(ack) }
+                return
+            }
             // No pass follows, so its content_synced must not wait for one (ContentSyncAck.unchanged).
             ContentSyncAck.unchanged()?.let { ack -> syncAck?.invoke(ack) }
             return

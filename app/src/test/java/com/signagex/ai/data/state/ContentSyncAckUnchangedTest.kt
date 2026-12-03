@@ -3,6 +3,7 @@ package com.signagex.ai.data.state
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -64,6 +65,52 @@ class ContentSyncAckUnchangedTest {
         val acks = ContentSyncAck.drain(null)
         assertEquals(listOf("p-1", "replay-1"), acks.map { it.getString("sync_id") })
         assertTrue(acks.all { it.getString("status") == "ok" })
+    }
+
+    @Test
+    fun `a republish of the current content supersedes held content - both acknowledged ok, nothing left`() {
+        ContentSyncAck.expect(push("held-1"))
+        ContentSyncAck.holdPending()
+        ContentSyncAck.expect(push("back-1"))   // CMS put the screen back on what it shows
+
+        val acks = ContentSyncAck.supersedeHeld()
+
+        assertEquals(listOf("held-1", "back-1"), acks.map { it.getString("sync_id") })
+        assertTrue(acks.all { it.getString("status") == "ok" })
+        ContentSyncAck.releaseHeld()
+        assertTrue("held pushes are gone, not re-acknowledged later", ContentSyncAck.drain(null).isEmpty())
+    }
+
+    @Test
+    fun `superseding held content after a failed pass waits for the next good pass`() {
+        ContentSyncAck.expect(push("p-1"))
+        ContentSyncAck.drain("download failed")
+        assertTrue(ContentSyncAck.lastPassFailed())
+        ContentSyncAck.expect(push("held-1"))
+        ContentSyncAck.holdPending()
+        ContentSyncAck.expect(push("back-1"))
+
+        assertTrue(ContentSyncAck.supersedeHeld().isEmpty())
+        val acks = ContentSyncAck.drain(null)
+        assertEquals(listOf("p-1", "held-1", "back-1"), acks.map { it.getString("sync_id") })
+        assertTrue(acks.all { it.getString("status") == "ok" })
+        assertFalse(ContentSyncAck.lastPassFailed())
+    }
+
+    @Test
+    fun `superseding held content while a pass is under way leaves the acks to that pass`() {
+        ContentSyncAck.expect(push("live-1"))
+        ContentSyncAck.expect(push("held-1"))
+        ContentSyncAck.holdPending()          // holds every waiting publish, as the real flow does
+        ContentSyncAck.releaseHeld()          // ...live-1 back to pending to model a running pass
+        ContentSyncAck.expect(push("held-2"))
+        ContentSyncAck.holdPending()
+        ContentSyncAck.expect(push("live-2"))
+        ContentSyncAck.expect(push("back-1"))
+
+        assertTrue(ContentSyncAck.supersedeHeld().isEmpty())
+        val acks = ContentSyncAck.drain(null).map { it.getString("sync_id") }.toSet()
+        assertEquals(setOf("live-1", "held-1", "held-2", "live-2", "back-1"), acks)
     }
 
     @Test

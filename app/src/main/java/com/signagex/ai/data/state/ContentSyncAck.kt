@@ -104,6 +104,38 @@ object ContentSyncAck {
         return build(push.receivedAction, push.syncId, null)
     }
 
+    /** The last playback pass failed and no good pass has followed yet. */
+    @Synchronized
+    fun lastPassFailed(): Boolean = failedPushes.isNotEmpty()
+
+    /**
+     * The publish just received equals what the screen shows and supersedes a held one (see
+     * PlaylistReplay.dropsHeld): the held publish is discarded, never applied. Its pushes and this
+     * one are settled the way [unchanged] settles a skipped push: acknowledged ok now, or left to
+     * a pass still under way, or added to the failed pushes when the last pass failed.
+     */
+    @Synchronized
+    fun supersedeHeld(): List<JSONObject> {
+        val held = heldPushes.toList()
+        heldPushes.clear()
+        val index = pending.indexOfLast { it.receivedAction == PUBLISH_CAMPAIGN }
+        if (index < 0) {
+            pending += held
+            return emptyList()
+        }
+        val passUnderWay = pending.withIndex().any { (i, p) -> i != index && p.receivedAction == PUBLISH_CAMPAIGN }
+        if (passUnderWay) {
+            pending += held
+            return emptyList()
+        }
+        val settled = held + pending.removeAt(index)
+        if (failedPushes.isNotEmpty()) {
+            failedPushes += settled
+            return emptyList()
+        }
+        return settled.map { build(it.receivedAction, it.syncId, null) }
+    }
+
     fun applied(context: Context) = broadcast(context, null)
 
     fun failed(context: Context, error: String) = broadcast(context, error)
