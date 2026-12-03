@@ -183,6 +183,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 }
 
                 override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    // A network-change reconnect reported here after the automatic reconnect
+                    // already succeeded: keep the live connection (see MqttConnectRetry).
+                    if (!MqttConnectRetry.shouldRetry((exception as? MqttException)?.reasonCode, isConnected)) {
+                        Log.i(TAG, "Connect attempt reported '${exception?.message}' while connected or connecting; keeping the current connection")
+                        return
+                    }
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.connectFailed(exception, initialRetryCount + 1)
                     Log.e(
                         TAG,
@@ -198,8 +204,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         val delayMs = (minOf(5000L * (1L shl (initialRetryCount - 1)), 60000L))
                         Log.i(TAG, "Scheduling initial connection retry $initialRetryCount/$maxInitialRetries in ${delayMs / 1000}s")
                         retryHandler.postDelayed({
-                            Log.i(TAG, "Retrying initial connection (attempt $initialRetryCount/$maxInitialRetries)...")
-                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            if (isConnected) {
+                                Log.i(TAG, "Connected meanwhile; initial connection retry dropped")
+                            } else {
+                                Log.i(TAG, "Retrying initial connection (attempt $initialRetryCount/$maxInitialRetries)...")
+                                connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            }
                         }, delayMs)
                     } else {
                         // Never give up: a screen that boots before its network (or broker) is up
@@ -207,8 +217,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         // until someone restarts the app. Keep trying once a minute.
                         Log.e(TAG, "Exhausted all $maxInitialRetries initial connection retries; retrying every 60s")
                         retryHandler.postDelayed({
-                            Log.i(TAG, "Retrying initial connection (every 60s after $maxInitialRetries attempts)...")
-                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            if (isConnected) {
+                                Log.i(TAG, "Connected meanwhile; initial connection retry dropped")
+                            } else {
+                                Log.i(TAG, "Retrying initial connection (every 60s after $maxInitialRetries attempts)...")
+                                connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            }
                         }, 60_000L)
                     }
                 }
