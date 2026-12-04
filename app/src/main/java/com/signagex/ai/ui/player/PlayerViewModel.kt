@@ -287,10 +287,19 @@ class PlayerViewModel @Inject constructor(
         return _uiManager
     }
 
-    /** Called by NetworkReceiver when connectivity is lost. */
+    /** Called by NetworkReceiver when connectivity is lost and there is nothing to play (ConnectivityUi). */
     fun showConnectingScreen() {
         _uiManager.postValue(UIManager.ConnectingScreen)
     }
+
+    /** The full-screen "connecting" page is what the screen shows. */
+    fun isShowingConnecting(): Boolean = _uiManager.value is UIManager.ConnectingScreen
+
+    /** Paired: the CMS's record of this screen is stored. */
+    fun isPaired(): Boolean = !mPref.getString(PREF_DEVICE_DETAILS).isNullOrEmpty()
+
+    /** A playlist from the CMS is stored, so the screen has content to play offline. */
+    fun hasCachedPlaylist(): Boolean = !mPref.getString(PREF_DEVICE_PLAYLIST).isNullOrEmpty()
 
 
     override fun onCleared() {
