@@ -114,10 +114,14 @@ jobs:
           echo
           curl -fsS "$RELEASE_FEED/latest?platform=android"
 
+      # A copy for convenience only: the release itself is already published
+      # above. A full Actions storage quota (2026-12-04, 1.0.30) failed this
+      # step and marked a successful release as failed, so it may fail now.
       - name: Keep the APK with the run
         if: steps.check.outputs.release == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: SignageX-Player-${{ steps.version.outputs.name }}
           path: ${{ steps.apk.outputs.path }}
-          retention-days: 30
+          retention-days: 7
