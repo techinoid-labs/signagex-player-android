@@ -127,12 +127,9 @@ class PlayerConfigRuntime(
      * writable — elsewhere the player window's own level already wins.
      */
     private fun enforceBrightnessTimeout(setting: Setting) {
-        val brightness = setting.brightness ?: return
-        val level = brightness.value ?: return
-        val minutes = brightness.timeout ?: 0
-        if (brightness.mode.equals("schedule", ignoreCase = true) || minutes <= 0 ||
-            !PlayerSettings.canWriteSystemSettings() || PlayerSettings.isBrightnessAt(level)
-        ) {
+        val level = brightnessTimeoutTarget(setting, workingHours)
+        val minutes = setting.brightness?.timeout ?: 0
+        if (level == null || !PlayerSettings.canWriteSystemSettings() || PlayerSettings.isBrightnessAt(level)) {
             brightnessDriftSince = null
             return
         }
@@ -168,8 +165,12 @@ class PlayerConfigRuntime(
         val allowed = PlayerConfig.downloadsAllowed(context)
         val was = downloadsWereAllowed
         downloadsWereAllowed = allowed
-        if (was == false && allowed) {
-            Log.i(TAG, "download window opened — resuming deferred downloads")
+        // Also when content is held (HeldPlaylist) and downloads are allowed without a
+        // transition: a publish held before a restart, with the window open at boot.
+        val held = !com.signagex.ai.data.repository.SharedPrefsHelper(context)
+            .getString(com.signagex.ai.data.state.HeldPlaylist.PREF_HELD_PLAYLIST).isNullOrEmpty()
+        if (allowed && (was == false || held)) {
+            Log.i(TAG, "downloads allowed — applying held content / resuming deferred downloads")
             withContext(Dispatchers.Main) { onDownloadWindowOpened() }
         }
     }
@@ -194,6 +195,20 @@ class PlayerConfigRuntime(
         }
         /** Distinct from every real level and from null ("leave the device alone"). */
         private const val UNSET = Int.MIN_VALUE
+
+        /**
+         * The level the brightness timeout restores, or null when it does not apply: no
+         * manual level or no timeout, a brightness schedule, or the screen is off for the night
+         * (display_off). It used to relight a display_off screen after N minutes (S16): the
+         * tick set 0, the timeout saw "not the configured level" and restored it.
+         */
+        fun brightnessTimeoutTarget(setting: Setting, workingHours: WorkingHours.State): Int? {
+            val brightness = setting.brightness ?: return null
+            val level = brightness.value ?: return null
+            if (brightness.mode.equals("schedule", ignoreCase = true) || (brightness.timeout ?: 0) <= 0) return null
+            if ((workingHours as? WorkingHours.State.Closed)?.mode == WorkingHours.Mode.DISPLAY_OFF) return null
+            return level
+        }
 
         /** The brightness for [now]: a scheduled range's level, else the default. */
         fun brightnessFor(setting: Setting, now: Calendar): Int? {

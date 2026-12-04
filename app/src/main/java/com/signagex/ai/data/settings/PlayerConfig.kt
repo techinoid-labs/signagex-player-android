@@ -27,8 +27,14 @@ object PlayerConfig {
     @Volatile var current: Setting = Setting()
         private set
 
-    /** Set by MqttClientService to report each applied revision (`settings_applied`). */
+    /** Set by MqttClientService: settings received (the auto-update switch acts on it at once). */
     @Volatile var onUpdate: ((Setting) -> Unit)? = null
+
+    /**
+     * Set by MqttClientService to publish `settings_applied`. Called by the player screen once
+     * it has APPLIED a configuration, with what it found while applying — never at receipt.
+     */
+    @Volatile var onApplied: ((Setting, ConfigurationReport.Facts) -> Unit)? = null
 
     fun update(context: Context, setting: Setting?) {
         val next = setting ?: Setting()

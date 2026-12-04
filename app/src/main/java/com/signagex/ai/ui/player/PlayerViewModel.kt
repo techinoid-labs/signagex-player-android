@@ -35,6 +35,7 @@ import com.signagex.ai.data.settings.PlayerConfig
 import com.signagex.ai.data.settings.PlayerConfigRuntime
 import com.signagex.ai.data.settings.WorkingHours
 import com.signagex.ai.data.service.MqttClientService
+import com.signagex.ai.data.state.ContentSyncAck
 import com.signagex.ai.domain.PlayerModel
 import com.signagex.ai.data.state.PlaylistOwner
 import com.signagex.ai.domain.Setting
@@ -55,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -158,7 +160,12 @@ class PlayerViewModel @Inject constructor(
             context = application,
             scope = viewModelScope,
             onWorkingHoursChanged = ::onWorkingHoursChanged,
-            onDownloadWindowOpened = { if (downloadsDeferred) startSignage() },
+            onDownloadWindowOpened = {
+                // A held publish (HeldPlaylist) goes first: it re-enters playback like a fresh
+                // publish. Otherwise resume the downloads deferred for the current playlist.
+                if (!MqttMessageManager(application).releaseHeldPlaylist() && downloadsDeferred) startSignage()
+                onDownloadsAllowedAgain()
+            },
         )
     }
 
@@ -172,6 +179,10 @@ class PlayerViewModel @Inject constructor(
 
     /** Set when the download policy held back media; cleared when the window opens. */
     @Volatile private var downloadsDeferred = false
+
+    /** Web-app refresh / interactivity prefetch held back by the download policy (S26-S28). */
+    @Volatile private var webAppRefreshDeferred = false
+    @Volatile private var interactivityPrefetchDeferred = false
 
     /** paired/action/reason/code of the details last routed, so a settings-only change does not restart playback. */
     private var lastRouting: String? = null
@@ -276,10 +287,19 @@ class PlayerViewModel @Inject constructor(
         return _uiManager
     }
 
-    /** Called by NetworkReceiver when connectivity is lost. */
+    /** Called by NetworkReceiver when connectivity is lost and there is nothing to play (ConnectivityUi). */
     fun showConnectingScreen() {
         _uiManager.postValue(UIManager.ConnectingScreen)
     }
+
+    /** The full-screen "connecting" page is what the screen shows. */
+    fun isShowingConnecting(): Boolean = _uiManager.value is UIManager.ConnectingScreen
+
+    /** Paired: the CMS's record of this screen is stored. */
+    fun isPaired(): Boolean = !mPref.getString(PREF_DEVICE_DETAILS).isNullOrEmpty()
+
+    /** A playlist from the CMS is stored, so the screen has content to play offline. */
+    fun hasCachedPlaylist(): Boolean = !mPref.getString(PREF_DEVICE_PLAYLIST).isNullOrEmpty()
 
 
     override fun onCleared() {
@@ -355,7 +375,9 @@ class PlayerViewModel @Inject constructor(
             tags = data.data?.tags,
             name = data.data?.name ?: data.player_name,
             os = data.data?.osversion ?: data.platform,
-            locationName = data.data?.locationName ?: data.settings?.manual_location?.name,
+            // A picked place (Player Configuration → Location) wins over the CMS location name.
+            locationName = com.signagex.ai.data.restriction.LocationRulePosition
+                .name(data.settings?.manual_location, data.data?.locationName),
         )
 
         // Handled before the settings block on purpose: a stop response carries `settings: {}`,
@@ -421,6 +443,8 @@ class PlayerViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.e(TAG, "Error unregistering campaigns: ${e.message}", e)
                 }
+                // An empty publish is applied as soon as nothing plays: acknowledge it.
+                ContentSyncAck.applied(application)
                 return
             }
 
@@ -453,6 +477,11 @@ class PlayerViewModel @Inject constructor(
             } else if (mediaList.isEmpty()) {
                 displayNextCampaign()
                 if (fromBroadCast) verifyWebAppUpdates(campaigns)
+                // C19: every file is on disk and the schedule is live, so the publish is applied:
+                // `content_synced` ok for each push waiting on this pass. A download pass ends
+                // here too (DownloadFragment calls back into startSignage). A publish HELD by the
+                // download policy is not among them (ContentSyncAck.holdPending).
+                ContentSyncAck.applied(application)
             } else {
                 Log.d(TAG, "mediaList: $mediaList")
                 _uiManager.postValue(UIManager.DownloadingScreen(mediaList))
@@ -510,6 +539,14 @@ class PlayerViewModel @Inject constructor(
     private fun verifyWebAppUpdates(campaigns: List<Campaign>) {
         val mediaList = DownloadHelper.getWebApps(campaigns, application)
         if (mediaList.isEmpty()) return
+        // Connectivity: new downloads wait for the download window / allowed network. The
+        // cached web apps keep playing; the refresh runs when downloads are allowed again.
+        if (!PlayerConfig.downloadsAllowed(application)) {
+            Log.i(TAG, "verifyWebAppUpdates: ${mediaList.size} web-app refresh(es) wait — downloads not allowed now")
+            webAppRefreshDeferred = true
+            return
+        }
+        webAppRefreshDeferred = false
 
         Log.i(TAG, "verifyWebAppUpdates: silently re-downloading ${mediaList.size} web-app(s)")
 
@@ -973,6 +1010,95 @@ class PlayerViewModel @Inject constructor(
             }
         }
         configRuntime.onSettingsChanged()
+        settings?.let { reportConfiguration(it) }
+    }
+
+    /** Serialises the reports, so a later one never overtakes an earlier one. */
+    private val configReportLock = kotlinx.coroutines.sync.Mutex()
+
+    /** The last report had a `pending` result (off-hours content waits for downloads). */
+    @Volatile private var configReportPending = false
+
+    /** The off-hours content URL whose failed download was last logged to the CMS. */
+    @Volatile private var offHoursFailureLogged: String? = null
+
+    /**
+     * `settings_applied` for settings this screen has just applied (S29). Only applying can
+     * tell some results: whether the device brightness could be written, and whether the
+     * off-hours content is on disk — it is fetched now (when downloads are allowed), so a
+     * closed screen can show it offline and the CMS hears "pending" or "failed" instead of a
+     * blind "applied".
+     */
+    private fun reportConfiguration(settings: Setting) {
+        if ((settings.configuration_revision ?: 0) <= 0) return
+        val publish = PlayerConfig.onApplied ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            configReportLock.withLock {
+                try {
+                    val facts = com.signagex.ai.data.settings.ConfigurationReport.Facts(
+                        systemBrightness = runCatching { PlayerSettings.canWriteSystemSettings() }.getOrDefault(false),
+                    )
+                    val schedule = settings.working_schedule
+                    if (!com.signagex.ai.data.settings.ConfigurationReport.usesOffHoursContent(schedule)) {
+                        configReportPending = false
+                        publish(settings, facts)
+                        return@withLock
+                    }
+                    val content = schedule?.off_hours?.content
+                    val allowed = PlayerConfig.downloadsAllowed(application)
+                    val hasUrl = !content?.url.isNullOrBlank()
+                    val cached = com.signagex.ai.data.settings.OffHoursMedia.cachedFile(application, content) != null
+                    if (hasUrl && !cached && allowed) {
+                        publish(
+                            settings,
+                            facts.copy(
+                                offHoursContent = com.signagex.ai.data.settings.ConfigurationReport.Outcome(
+                                    "pending", "Downloading the off-hours content.",
+                                ),
+                            ),
+                        )
+                    }
+                    val onDisk = cached || (hasUrl &&
+                        com.signagex.ai.data.settings.OffHoursMedia.localFile(application, content, allowed) != null)
+                    val outcome = com.signagex.ai.data.settings.ConfigurationReport
+                        .offHoursContentResult(schedule, onDisk, allowed)
+                    // Once per failing item, not on every publish that re-applies the settings.
+                    if (outcome.status == "failed" && hasUrl) {
+                        if (offHoursFailureLogged != content?.url) {
+                            offHoursFailureLogged = content?.url
+                            logManager.addLog("player_logs", outcome.message, LogLevel.WARNING, "")
+                        }
+                    } else {
+                        offHoursFailureLogged = null
+                    }
+                    configReportPending = outcome.status == "pending"
+                    publish(settings, facts.copy(offHoursContent = outcome))
+                } catch (e: Exception) {
+                    Log.e(TAG, "settings report failed: ${e.message}", e)
+                }
+            }
+        }
+    }
+
+    /**
+     * Downloads are allowed again (download window, network, data saving off): what waited for
+     * them runs now. Only NEW downloads ever waited; cached content kept playing.
+     */
+    private fun onDownloadsAllowedAgain() {
+        if (webAppRefreshDeferred) verifyWebAppUpdates(mPlaylist.getCampaignList())
+        if (interactivityPrefetchDeferred) prefetchInteractivityMedia()
+        // The closed screen is black because its content could not be fetched: show it now.
+        shownOffHours?.let { state ->
+            if (state.mode == WorkingHours.Mode.CONTENT &&
+                com.signagex.ai.data.settings.OffHoursMedia.cachedFile(application, state.content) == null
+            ) showOffHours(state, force = true)
+        }
+        if (configReportPending) reportConfiguration(PlayerConfig.current)
+        if (com.signagex.ai.data.settings.AppUpdater.waitingForDownloads) {
+            viewModelScope.launch(Dispatchers.IO) {
+                com.signagex.ai.data.settings.AppUpdater.checkAndInstall(application)
+            }
+        }
     }
 
     /**
@@ -998,7 +1124,9 @@ class PlayerViewModel @Inject constructor(
             tags = data.data?.tags,
             name = data.data?.name ?: data.player_name,
             os = data.data?.osversion ?: data.platform,
-            locationName = data.data?.locationName ?: data.settings?.manual_location?.name,
+            // A picked place (Player Configuration → Location) wins over the CMS location name.
+            locationName = com.signagex.ai.data.restriction.LocationRulePosition
+                .name(data.settings?.manual_location, data.data?.locationName),
         )
         applyConfig(data.settings)
         // The no-content screen reads the logo and "hide helpful messages" when it is created.
@@ -1170,6 +1298,21 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun activate(item: Interactivity, source: String) {
+        // Outside working hours the screen is closed ("Stops playback"): no trigger plays over
+        // it, whatever started it — a specific time, every hour, the idle timeout, Run now.
+        // Someone asked explicitly (Run now, Local API): say why nothing happened.
+        if (closedState != null) {
+            Log.i(TAG, "'${item.name}' via $source not played: outside working hours")
+            if (source == SOURCE_ON_DEMAND || source == SOURCE_LOCAL_API) {
+                logManager.addLog(
+                    "player_logs",
+                    "Trigger '${item.name ?: item.id}' not played: the screen is outside its working hours",
+                    LogLevel.WARNING,
+                    "",
+                )
+            }
+            return
+        }
         // A kiosk campaign owns the screen while it shows: no trigger plays (taps and keys on the
         // kiosk belong to the kiosk), except a Local API trigger set to play on top, which shows
         // above it. Someone asked explicitly (Run now, Local API): say why nothing happened;
@@ -1217,6 +1360,8 @@ class PlayerViewModel @Inject constructor(
         source: String,
         actionIndex: Int = 0,
     ) {
+        // Also reached from the queue and from an item's next action: never over a closed screen.
+        if (closedState != null) return
         val content = InteractivityCampaignMapper.toCampaign(item, trigger) ?: return
         // "Target region": inside one region of the campaign on screen, else full screen.
         val onScreen = mPlaylist.getCampaignList().firstOrNull { it.campaign_id == currentPlayingCampaignId }
@@ -1447,6 +1592,13 @@ class PlayerViewModel @Inject constructor(
     private fun prefetchInteractivityMedia() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                // Connectivity: new downloads wait until they are allowed (onDownloadsAllowedAgain).
+                if (!PlayerConfig.downloadsAllowed(application)) {
+                    interactivityPrefetchDeferred = true
+                    Log.i(TAG, "interactivity prefetch waits — downloads not allowed now")
+                    return@launch
+                }
+                interactivityPrefetchDeferred = false
                 val campaigns = interactivityStore.all().mapNotNull { item ->
                     interactivityStore.primaryTrigger(item)
                         // A `stop` trigger carries no content by design — mapping it would only

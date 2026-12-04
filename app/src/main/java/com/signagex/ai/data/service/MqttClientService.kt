@@ -136,8 +136,11 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         /** A retained reboot this soon after start is a replay, not a new request. */
         private const val RETAINED_REBOOT_GRACE_MS = 5 * 60_000L
 
-        /** How often the `online` status is repeated while connected. */
-        private const val PRESENCE_BEAT_MS = 4 * 60_000L
+        /**
+         * How often the `online` status is repeated while connected: ~30 s, so the backend counts
+         * this screen as a fast beater and notices a silent one within 3 minutes (713acf20).
+         */
+        private const val PRESENCE_BEAT_MS = com.signagex.ai.data.mqtt.PresenceStatus.BEAT_MS
 
         /** Data savings mode: how often queued logs are uploaded. */
         private const val DATA_SAVING_LOG_INTERVAL_MS = 15 * 60_000L
@@ -244,9 +247,13 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         running.set(true)
         startForegroundService()
 
-        mqttMessageManager = MqttMessageManager(this)
+        mqttMessageManager = MqttMessageManager(this).also { manager ->
+            manager.log = { line -> logManager.addLog("player_logs", line, com.signagex.ai.utils.LogLevel.INFO, "") }
+            manager.syncAck = { ack -> publishSyncAck(ack) }
+        }
         playerInformation = PlayerInformation(this)
         com.signagex.ai.data.settings.PlayerConfig.onUpdate = ::reportConfiguration
+        com.signagex.ai.data.settings.PlayerConfig.onApplied = ::publishConfigurationResult
         // Trigger and Interactivity → Local API (127.0.0.1:5544); see LocalApiServer.
         com.signagex.ai.data.interactivity.LocalApiServer.attributes =
             object : com.signagex.ai.data.interactivity.LocalApiServer.Attributes {
@@ -268,7 +275,12 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         // Player plugins: `player_attribute` restrictions read this screen's attributes, and
         // the last plugin list starts again now (MQTT re-delivers it once connected).
         com.signagex.ai.data.restriction.RestrictionEngine.attributeSource = { appSdkController.attributeValues() }
-        com.signagex.ai.data.restriction.RestrictionEngine.locationSource = { appSdkController.currentCoordinates() }
+        // A place picked in Player Configuration → Location replaces the device's own (S01).
+        com.signagex.ai.data.restriction.RestrictionEngine.locationSource = {
+            com.signagex.ai.data.restriction.LocationRulePosition.coordinates(
+                com.signagex.ai.data.settings.PlayerConfig.current.manual_location,
+            ) { appSdkController.currentCoordinates() }
+        }
         pluginRunner.restore()
         // Kiosk campaigns: the cached schedule runs now, before MQTT reconnects.
         kioskManager.restore()
@@ -625,11 +637,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     /** Cached: `su` takes seconds on some boxes, and root does not come and go. */
     private val rooted by lazy { com.signagex.ai.data.ShellExecutor.run("id") }
     private var lastReportedRevision = 0
+    private var lastReportText: String? = null
+    private val reportLock = Any()
 
-    /**
-     * `settings_applied` for each new configuration revision, so Player Configuration can show
-     * "Settings applied" (see ConfigurationReport). Fire-and-forget, never retained.
-     */
     /** Last seen value of "Automatically apply available app updates". */
     private var autoUpdateOn: Boolean? = null
 
@@ -644,15 +654,32 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             }
         }
         autoUpdateOn = updatesOn
-        val revision = setting.configuration_revision ?: return
-        if (revision <= lastReportedRevision) return
+    }
+
+    /**
+     * `settings_applied` for a configuration revision the player screen has applied, so Player
+     * Configuration can show "Settings applied" or what this screen could not do (see
+     * ConfigurationReport). Sent again for the same revision only when a result changed (the
+     * off-hours content finished downloading). Fire-and-forget, never retained.
+     */
+    private fun publishConfigurationResult(
+        setting: com.signagex.ai.domain.Setting,
+        facts: com.signagex.ai.data.settings.ConfigurationReport.Facts,
+    ) {
+        val revision = setting.configuration_revision?.takeIf { it > 0 } ?: return
         asyncScope.launch(IO) {
             val topic = mPref.getString(PREF_DEVICE_CODE).orEmpty()
             if (topic.isEmpty() || !mqttClientHelper.isConnected()) return@launch
             val message = com.signagex.ai.data.settings.ConfigurationReport
-                .applied(setting, Utils.isFireTVDevice(application), rooted) ?: return@launch
-            lastReportedRevision = revision
-            mqttClientHelper.publish(topic, message.toString(), retained = false)
+                .applied(setting, Utils.isFireTVDevice(application), rooted, facts) ?: return@launch
+            val text = message.toString()
+            synchronized(reportLock) {
+                if (revision < lastReportedRevision) return@launch
+                if (revision == lastReportedRevision && text == lastReportText) return@launch
+                lastReportedRevision = revision
+                lastReportText = text
+            }
+            mqttClientHelper.publish(topic, text, retained = false)
             Log.i(TAG, "settings_applied: revision $revision")
         }
     }
@@ -864,6 +891,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         remoteControl.stop("unpaired")
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
+        mPref.putString(com.signagex.ai.data.state.HeldPlaylist.PREF_HELD_PLAYLIST, "")
         mPref.putString(com.signagex.ai.data.state.PlaylistOwner.PREF_PLAYLIST_OWNER, "")
         // The old owner's triggers, plugins and attributes go too: a transfer re-pairs this
         // screen as a new player in another organisation, and its Local API / key / timed
@@ -922,7 +950,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 val topic = mPref.getString(PREF_DEVICE_CODE)
                 if (topic.isNullOrBlank() || !mqttClientHelper.isConnected()) continue
                 try {
-                    mqttClientHelper.publish("$topic/player_status", JSONObject().put("status", "online").toString())
+                    mqttClientHelper.publish("$topic/player_status", mqttClientHelper.onlineStatus())
                 } catch (e: Exception) {
                     Log.w(TAG, "presence beat failed: ${e.message}")
                 }

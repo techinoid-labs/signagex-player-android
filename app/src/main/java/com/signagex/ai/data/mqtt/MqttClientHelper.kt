@@ -35,6 +35,28 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     private var timeConnectedStart = 0L
 
 
+    /**
+     * The current connection's presence session (see PresenceStatus): in the Last Will of the
+     * connect options and in every `online`. Rotated when the connection is lost, before the
+     * automatic reconnect reads the options again, so each connection's Last Will names it.
+     */
+    @Volatile private var session: String = PresenceStatus.newSession()
+    private var connectOptions: MqttConnectOptions? = null
+
+    /** The `online` status for the current connection. */
+    fun onlineStatus(): String = PresenceStatus.online(session, System.currentTimeMillis()).toString()
+
+    /** A new session and its Last Will on [options] (read by the next connect or reconnect). */
+    private fun armWill(options: MqttConnectOptions, topic: String) {
+        session = PresenceStatus.newSession()
+        options.setWill(
+            topic.plus("/player_status"),
+            PresenceStatus.offlineWill(session, System.currentTimeMillis()).toString().toByteArray(),
+            1,
+            true,
+        )
+    }
+
     // SGX-039: Track retry state for initial connection
     private var initialRetryCount = 0
     private val maxInitialRetries = 5
@@ -82,11 +104,10 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     socketFactory = TlsCompat.mqttSocketFactory(java.net.URI(BROKER_URL).host)
                 }
 
-                // Define LWT message for when the device goes offline unexpectedly
-                val jsonObject = JSONObject()
-                jsonObject.put("status", "offline")
-                setWill(topic.plus("/player_status"), jsonObject.toString().toByteArray(), 1, true)
+                // Last Will for when the device goes offline unexpectedly, naming this session.
+                armWill(this, topic)
             }
+            this.connectOptions = connectOptions
 
             client?.setCallback(object : MqttCallbackExtended {
                 override fun connectComplete(reconnect: Boolean, serverURI: String?) {
@@ -97,9 +118,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.connected(reconnect)
                     initialRetryCount = 0  // Reset retry counter on successful connect
 
-                    val jsonObject = JSONObject()
-                    jsonObject.put("status", "online")
-                    publish(topic.plus("/player_status"), jsonObject.toString())
+                    publish(topic.plus("/player_status"), onlineStatus())
 
                     // Callback when connected
                     onConnected()
@@ -116,6 +135,10 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                     isConnected = false
                     frameInFlight.set(false)
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.disconnected(cause)
+                    // The automatic reconnect reuses these options: give it a new session, so
+                    // this dead connection's Last Will (published by the broker later, maybe
+                    // after the reconnect's `online`) cannot mark the screen offline.
+                    connectOptions?.let { armWill(it, topic) }
                     onConnectionLost(cause)
                 }
 
@@ -132,7 +155,9 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         if (json.optString("action") == "android_ota_v1" && message?.isRetained == true) return
                         // The CMS publishes action_reboot retained, so the broker hands it over
                         // again after the reboot it caused. Mark it; the service decides.
-                        if (json.optString("action") == "action_reboot" && message?.isRetained == true) {
+                        // The same for publish_campaign, replayed on every reconnect: an unchanged
+                        // replay must not restart playback (PlaylistReplay).
+                        if (json.optString("action") in RETAINED_TAGGED_ACTIONS && message?.isRetained == true) {
                             onMessageReceived(topic!!, json.put(com.signagex.ai.data.mqtt.MqttMessageManager.RETAINED_FLAG, true).toString())
                             return
                         }
@@ -160,6 +185,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 }
 
                 override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    // A network-change reconnect reported here after the automatic reconnect
+                    // already succeeded: keep the live connection (see MqttConnectRetry).
+                    if (!MqttConnectRetry.shouldRetry((exception as? MqttException)?.reasonCode, isConnected)) {
+                        Log.i(TAG, "Connect attempt reported '${exception?.message}' while connected or connecting; keeping the current connection")
+                        return
+                    }
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.connectFailed(exception, initialRetryCount + 1)
                     Log.e(
                         TAG,
@@ -175,8 +206,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         val delayMs = (minOf(5000L * (1L shl (initialRetryCount - 1)), 60000L))
                         Log.i(TAG, "Scheduling initial connection retry $initialRetryCount/$maxInitialRetries in ${delayMs / 1000}s")
                         retryHandler.postDelayed({
-                            Log.i(TAG, "Retrying initial connection (attempt $initialRetryCount/$maxInitialRetries)...")
-                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            if (isConnected) {
+                                Log.i(TAG, "Connected meanwhile; initial connection retry dropped")
+                            } else {
+                                Log.i(TAG, "Retrying initial connection (attempt $initialRetryCount/$maxInitialRetries)...")
+                                connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            }
                         }, delayMs)
                     } else {
                         // Never give up: a screen that boots before its network (or broker) is up
@@ -184,8 +219,12 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                         // until someone restarts the app. Keep trying once a minute.
                         Log.e(TAG, "Exhausted all $maxInitialRetries initial connection retries; retrying every 60s")
                         retryHandler.postDelayed({
-                            Log.i(TAG, "Retrying initial connection (every 60s after $maxInitialRetries attempts)...")
-                            connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            if (isConnected) {
+                                Log.i(TAG, "Connected meanwhile; initial connection retry dropped")
+                            } else {
+                                Log.i(TAG, "Retrying initial connection (every 60s after $maxInitialRetries attempts)...")
+                                connectInternal(onConnected, onConnectionLost, onMessageReceived, topic)
+                            }
                         }, 60_000L)
                     }
                 }
@@ -239,15 +278,17 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     }
 
     /**
-     * @param retained false for one-off events (`app_event`, `player_attributes`): a retained
-     *        copy would be redelivered to every new subscriber of the topic.
+     * @param retained null (default): retained only on `{code}/player_status` (MqttRetainPolicy).
+     *        Everything else on `{code}` is NOT retained: a retained copy replaced the CMS's
+     *        retained publish_campaign / action_delete there. Pass true only where a retained copy
+     *        is the point (the remote view v2 hello).
      */
     fun publish(
         topic: String,
         message: String,
         onSuccess: () -> Unit,
         onFailed: () -> Unit,
-        retained: Boolean = true,
+        retained: Boolean? = null,
     ) {
         try {
             if (isConnected && client != null) {
@@ -255,7 +296,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    retained,
+                    MqttRetainPolicy.retain(topic, retained),
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {
@@ -279,14 +320,15 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         }
     }
 
-    fun publish(topic: String, message: String, retained: Boolean = true) {
+    /** @param retained see the overload above: null = retained only on `{code}/player_status`. */
+    fun publish(topic: String, message: String, retained: Boolean? = null) {
         try {
             if (isConnected && client != null) {
                 val mqttMessage = MqttMessage(message.toByteArray())
                 client?.publish(topic,
                     mqttMessage.payload,
                     1,
-                    retained,
+                    MqttRetainPolicy.retain(topic, retained),
                     null,
                     object : IMqttActionListener {
                         override fun onSuccess(asyncActionToken: IMqttToken) {
@@ -451,5 +493,8 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
         // SGX: Flavor-aware broker URL — production vs staging resolved at build time
         private val BROKER_URL = BuildConfig.MQTT_BROKER_URL
+
+        /** CMS messages handed on with MqttMessageManager.RETAINED_FLAG when the broker replays them. */
+        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign")
     }
 }

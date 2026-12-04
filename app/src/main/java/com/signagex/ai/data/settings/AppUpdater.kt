@@ -36,6 +36,9 @@ object AppUpdater {
     private const val TAG = "AppUpdater"
     private const val PLATFORM = "android"
 
+    /** An automatic update was found but held by the download policy (S26-S28). */
+    @Volatile var waitingForDownloads = false
+
     private val client by lazy {
         OkHttpClient.Builder()
             .followSslRedirects(false)
@@ -119,7 +122,16 @@ object AppUpdater {
             val installed = installedVersion(context)
             val newer = compareVersions(latest, installed) > 0
             Log.i(TAG, "auto-update check: latest $latest, installed $installed${if (newer) " — updating" else " — up to date"}")
-            if (newer && hasRoot()) applyRelease(context, release)
+            if (!newer || !hasRoot()) return@withContext
+            // Connectivity: new downloads only when allowed (download window, network, data
+            // saving). The update waits; the player checks again once downloads are allowed.
+            if (!PlayerConfig.downloadsAllowed(context)) {
+                waitingForDownloads = true
+                Log.i(TAG, "update $latest waits: downloads are not allowed now")
+                return@withContext
+            }
+            waitingForDownloads = false
+            applyRelease(context, release)
         } catch (e: Exception) {
             Log.w(TAG, "Automatic update failed: ${e.javaClass.simpleName}")
         } finally {

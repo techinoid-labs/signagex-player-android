@@ -53,9 +53,87 @@ object ContentSyncAck {
     // Reported as errors; a later successful pass acknowledges them again as ok.
     private val failedPushes = mutableListOf<Push>()
 
+    // Pushes of a publish held by the download policy (HeldPlaylist): no playback pass may
+    // acknowledge them until the publish is applied.
+    private val heldPushes = mutableListOf<Push>()
+
     @Synchronized
     fun expect(push: JSONObject) {
         pending += Push(push.optString("action"), push.syncId())
+    }
+
+    /** The publish just received is held: its push (and any it superseded) waits for [releaseHeld]. */
+    @Synchronized
+    fun holdPending() {
+        val campaigns = pending.filter { it.receivedAction == PUBLISH_CAMPAIGN }
+        heldPushes += campaigns
+        pending.removeAll(campaigns)
+    }
+
+    /** The held publish is applied now, or a newer one replaced it: the next pass acknowledges them. */
+    @Synchronized
+    fun releaseHeld() {
+        pending += heldPushes
+        heldPushes.clear()
+    }
+
+    /**
+     * The publish just received was skipped as unchanged (a re-send, or the broker's retained copy
+     * replayed on reconnect, of the playlist already playing): no playback pass will follow for
+     * it, so it must not stay waiting and be acknowledged by an unrelated later pass.
+     *
+     * Returns the `ok` acknowledgement to publish now, or null when the CMS should not be told
+     * "ok" for it yet:
+     * - a pass is still applying an earlier push of this content: that pass acknowledges it too;
+     * - a newer publish is held (downloads not allowed): the screen is not on the latest content,
+     *   so it is dropped; the held publish is acknowledged when it is applied;
+     * - the last pass failed: it joins the failed pushes, acknowledged ok by the next good pass.
+     */
+    @Synchronized
+    fun unchanged(): JSONObject? {
+        val index = pending.indexOfLast { it.receivedAction == PUBLISH_CAMPAIGN }
+        if (index < 0) return null
+        val passUnderWay = pending.withIndex().any { (i, p) -> i != index && p.receivedAction == PUBLISH_CAMPAIGN }
+        if (passUnderWay) return null
+        val push = pending.removeAt(index)
+        if (heldPushes.isNotEmpty()) return null
+        if (failedPushes.isNotEmpty()) {
+            failedPushes += push
+            return null
+        }
+        return build(push.receivedAction, push.syncId, null)
+    }
+
+    /** The last playback pass failed and no good pass has followed yet. */
+    @Synchronized
+    fun lastPassFailed(): Boolean = failedPushes.isNotEmpty()
+
+    /**
+     * The publish just received equals what the screen shows and supersedes a held one (see
+     * PlaylistReplay.dropsHeld): the held publish is discarded, never applied. Its pushes and this
+     * one are settled the way [unchanged] settles a skipped push: acknowledged ok now, or left to
+     * a pass still under way, or added to the failed pushes when the last pass failed.
+     */
+    @Synchronized
+    fun supersedeHeld(): List<JSONObject> {
+        val held = heldPushes.toList()
+        heldPushes.clear()
+        val index = pending.indexOfLast { it.receivedAction == PUBLISH_CAMPAIGN }
+        if (index < 0) {
+            pending += held
+            return emptyList()
+        }
+        val passUnderWay = pending.withIndex().any { (i, p) -> i != index && p.receivedAction == PUBLISH_CAMPAIGN }
+        if (passUnderWay) {
+            pending += held
+            return emptyList()
+        }
+        val settled = held + pending.removeAt(index)
+        if (failedPushes.isNotEmpty()) {
+            failedPushes += settled
+            return emptyList()
+        }
+        return settled.map { build(it.receivedAction, it.syncId, null) }
     }
 
     fun applied(context: Context) = broadcast(context, null)

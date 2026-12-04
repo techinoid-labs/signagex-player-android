@@ -52,6 +52,9 @@ object FragmentFactory {
             else -> when {
                 media.mediaType?.startsWith("video/", ignoreCase = true) == true -> ExoPlayerFragment()
                 media.mediaType?.startsWith("image/", ignoreCase = true) == true -> ImageFragment()
+                // P19: audio (audio/mpeg, audio/mp4, ...) plays through the same player as video;
+                // the zone stays black while it plays. It had no renderer and was skipped.
+                media.mediaType?.startsWith("audio/", ignoreCase = true) == true -> ExoPlayerFragment()
                 else -> null
             } ?: run {
                 // SGX-051: never fail silently here. Returning a bare null is what made the
