@@ -170,7 +170,8 @@ class MqttMessageManager(val context: Context) {
             val missing = missingFiles(payload)
             if (HeldPlaylist.shouldHold(downloadsAllowed = false, missingFiles = missing)) {
                 mPref.putString(HeldPlaylist.PREF_HELD_PLAYLIST, payload)
-                ContentSyncAck.holdPending()
+                // content_synced "held" now (the CMS shows Syncing); "ok" once it is applied.
+                ContentSyncAck.holdPending().forEach { ack -> syncAck?.invoke(ack) }
                 Log.i(TAG, "new content held: $missing file(s) to download, downloads not allowed now")
                 log?.invoke(
                     "New content waits: downloads are not allowed now (data saving, download schedule or " +

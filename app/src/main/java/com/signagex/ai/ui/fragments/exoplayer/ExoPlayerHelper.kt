@@ -116,13 +116,8 @@ object ExoPlayerHelper {
 
         if (reading.decoderStopped && CodecMemoryGuard.restartedWithin(RESTART_GRACE_MS)) {
             if (CodecMemoryGuard.claimInterruptionReport()) {
-                logManager.addLog(
-                    "player_logs",
-                    "Videos on screen restarted for a moment while the player freed memory. " +
-                        "Nothing is wrong with them; playback carries on.",
-                    LogLevel.INFO,
-                    "",
-                )
+                // Self-healing: local debug log only, not Device Events (contract C9).
+                Log.i(TAG, "Videos on screen restarted for a moment while the player freed memory; playback carries on")
             }
             // The usual short retry: the service is back within a second or two. Skipping at
             // once would race through every video while it restarts.

@@ -114,9 +114,13 @@ class KioskCampaignManager @Inject constructor(
 
     private fun now() = System.currentTimeMillis()
 
+    /** The approved break in progress (see [KioskInterrupt]): the kiosk steps aside until it ends. */
+    var currentBreak: KioskInterrupt? = null
+        private set
+
     /** True while the kiosk should cover scheduled signage. */
     val showing: Boolean
-        get() = active != null && (fallbackUntil?.let { now() > it } ?: true)
+        get() = active != null && currentBreak == null && (fallbackUntil?.let { now() > it } ?: true)
 
     fun addListener(listener: Listener) {
         listeners += listener
@@ -170,6 +174,7 @@ class KioskCampaignManager @Inject constructor(
                 ready += onDisk
                 log("resuming cached schedule: ${saved.entries.size} campaign(s)")
                 evaluate()
+                updateBreak() // a break still running before the restart goes on
                 // Versions that were missing (a crash mid-download) are fetched again.
                 if (ready.size < saved.versionIds.size) retryAt = now()
             }
@@ -216,6 +221,32 @@ class KioskCampaignManager @Inject constructor(
         // Fetch what isn't on disk yet, then decide what shows.
         downloadMissing()
         evaluate()
+        updateBreak()
+    }
+
+    // ─── Approved breaks ────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Starts or ends an approved break (`data.interrupts`). One starts only between customer
+     * sessions; once on, it runs to its end. The page is taken down for the break (signage plays,
+     * the server sends only the approved item) and loads again after it.
+     */
+    private fun updateBreak() {
+        val now = now()
+        val next = KioskBreakPolicy.next(
+            current = currentBreak,
+            schedule = schedule,
+            kioskActive = active != null,
+            inSession = pageState == KioskPageState.SESSION && !pageHidden,
+            nowMillis = now,
+        )
+        if (next?.id == currentBreak?.id) return
+        log(if (next == null) KioskBreakPolicy.END_LINE else KioskBreakPolicy.startLine(next), cms = true)
+        currentBreak = next
+        pageState = KioskPageState.NONE
+        shownAt = now
+        notifyChanged()
+        updatePrompt()
     }
 
     // ─── Downloads ──────────────────────────────────────────────────────────────────────────────
@@ -552,6 +583,8 @@ class KioskCampaignManager @Inject constructor(
         }
         // Window opens or closes, a clock or time-zone change: re-check.
         evaluate()
+        // An approved break starts (between sessions) or ends.
+        updateBreak()
 
         // Back from a fallback with nothing else to do: try the page again.
         val until = fallbackUntil

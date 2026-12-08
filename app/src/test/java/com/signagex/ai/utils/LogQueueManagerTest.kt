@@ -8,8 +8,9 @@ class LogQueueManagerTest {
         val queue = LogQueueManager()
         repeat(1000) { queue.addLog("player_logs", "event-$it", LogLevel.INFO, "test") }
         val logs = queue.retrieveLogs()
-        assertEquals(200, logs.size)
-        assertEquals("event-800", logs.first().log)
+        // December contract C3: at most 300 lines are kept (was 200).
+        assertEquals(300, logs.size)
+        assertEquals("event-700", logs.first().log)
         assertTrue(queue.retrieveLogs().isEmpty())
     }
     @Test fun `individual messages and metadata are bounded`() {

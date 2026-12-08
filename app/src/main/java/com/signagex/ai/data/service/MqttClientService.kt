@@ -102,6 +102,9 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
     @Inject
     lateinit var nowPlayingReporter: com.signagex.ai.data.nowplaying.NowPlayingReporter
 
+    @Inject
+    lateinit var playbackAnnouncer: com.signagex.ai.data.nowplaying.PlaybackAnnouncer
+
     private var logSendingJob: Job? = null
 
     private var resourceUsageCollector: ResourceUsageCollector? = null
@@ -144,6 +147,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
         /** Data savings mode: how often queued logs are uploaded. */
         private const val DATA_SAVING_LOG_INTERVAL_MS = 15 * 60_000L
+
+        /** When the recovery watchdog last restarted the player (wall clock, kept across restarts). */
+        private const val RECOVERY_PREFS = "mqtt_client"
+        private const val KEY_RECOVERY_RESTART_AT = "recovery_restart_at"
         /** First auto-update check, once the session has settled. */
         private const val APP_UPDATE_FIRST_CHECK_MS = 2 * 60_000L
         private const val APP_UPDATE_INTERVAL_MS = 6 * 60 * 60_000L
@@ -410,6 +417,8 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         if (::screenCaptureManager.isInitialized) screenCaptureManager.stop()
         connectionPollJob?.cancel()
         connectionPollJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
         try {
             stopLogSendingTimerCoroutine()
             mediaProjectionApi?.stop()
@@ -469,10 +478,13 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
 
     private fun createMqttConnection(topic: String) {
         ownConnectStartedAt = android.os.SystemClock.elapsedRealtime()
+        startMqttRecoveryWatchdog()
         mqttClientHelper.connect(onConnected = {
             Log.i(TAG, "mqtt connection build successfully.")
             logManager.addLog("player_logs", "MQTT connected to broker", com.signagex.ai.utils.LogLevel.INFO, "")
             subscribeToPlayerCodeTopic(topic)
+            // After every (re)connect: what is playing, once more (contract C2).
+            playbackAnnouncer.reannounce()
             asyncScope.launch { remoteControl.announce() }
             asyncScope.launch(IO) { com.signagex.ai.data.diagnostics.IncidentReporter.flush(topic, mqttClientHelper) }
         }, onConnectionLost = { cause ->
@@ -626,13 +638,24 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             try {
                 val fix = playerInformation.refreshIpGeolocation() ?: return@launch
                 Log.i(TAG, "Location fallback refreshed (${fix.source})")
-                val payload = playerInformation.collectPlayerState().toString()
-                mqttClientHelper.publish(topic, payload)
+                val state = playerInformation.collectPlayerState()
+                // Only when the position changed, and only while connected (contract C11): a
+                // reconnect with the same cached fix used to send it again every time.
+                val position = com.signagex.ai.data.state.PositionReport.position(state)
+                if (!com.signagex.ai.data.state.PositionReport.shouldReport(mqttClientHelper.isConnected(), position, lastReportedPosition)) {
+                    Log.d(TAG, "position unchanged or not connected; player_state not sent")
+                    return@launch
+                }
+                mqttClientHelper.publish(topic, state.toString())
+                lastReportedPosition = position
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to refresh location fallback", e)
             }
         }
     }
+
+    /** The position last sent as `player_state` by [refreshLocationFallback] (this process). */
+    @Volatile private var lastReportedPosition: Pair<Double, Double>? = null
 
     /** Cached: `su` takes seconds on some boxes, and root does not come and go. */
     private val rooted by lazy { com.signagex.ai.data.ShellExecutor.run("id") }
@@ -958,6 +981,67 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         }
     }
 
+    private var recoveryJob: Job? = null
+
+    /**
+     * The presence watchdog's last resort (MqttRecoveryPolicy, contract C1): every 30 s while MQTT
+     * is down, stop waiting for a connect attempt stuck for 3 min, and restart the player app once
+     * MQTT has been down 5 min while the backend still answers over HTTPS, at most once per 30 min
+     * (kept across restarts). Never while a customer is in a kiosk session. Lines go to the local
+     * log only (Request debug log), not to Device Events.
+     */
+    private fun startMqttRecoveryWatchdog() {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = asyncScope.launch {
+            var downSince: Long? = null
+            while (isActive) {
+                delay(com.signagex.ai.data.mqtt.MqttRecoveryPolicy.TICK_MS)
+                // Unpaired or deleted on purpose: nothing to recover.
+                if (mqttSessionCode == null || mqttClientHelper.isConnected()) {
+                    downSince = null
+                    continue
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                val since = downSince ?: now.also { downSince = it }
+                if (com.signagex.ai.data.mqtt.MqttRecoveryPolicy.connectIsStuck(now, mqttClientHelper.connectingSince())) {
+                    Log.w(TAG, "recovery watchdog: MQTT connect stuck for 3 min; no longer waiting for it")
+                    mqttClientHelper.restartStuckConnect()
+                }
+                val prefs = getSharedPreferences(RECOVERY_PREFS, MODE_PRIVATE)
+                val wallNow = System.currentTimeMillis()
+                val sinceLast = prefs.getLong(KEY_RECOVERY_RESTART_AT, 0L).takeIf { it > 0L }?.let { wallNow - it }
+                if (!com.signagex.ai.data.mqtt.MqttRecoveryPolicy.restartDue(now - since, sinceLast)) continue
+                if (kioskManager.pageState == com.signagex.ai.data.kiosk.KioskPageState.SESSION) {
+                    Log.i(TAG, "recovery watchdog: restart due, waiting for the kiosk session to end")
+                    continue
+                }
+                val reachable = serverAnswers()
+                if (!com.signagex.ai.data.mqtt.MqttRecoveryPolicy.shouldRestart(now - since, sinceLast, reachable)) continue
+                if (mqttClientHelper.isConnected()) continue
+                // commit, not apply: the process is killed right after, and the 30 min gap must hold.
+                prefs.edit().putLong(KEY_RECOVERY_RESTART_AT, wallNow).commit()
+                Log.w(TAG, "recovery watchdog: MQTT down ${(now - since) / 1000}s while the server answers; restarting the player")
+                com.signagex.ai.data.settings.PlayerConfigRuntime.restartApp(application)
+            }
+        }
+    }
+
+    /** Whether the backend answers over HTTPS at all (any HTTP status counts). */
+    private fun serverAnswers(): Boolean = try {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .sslSocketFactory(com.signagex.ai.utils.TlsCompat.socketFactory, com.signagex.ai.utils.TlsCompat.trustManager)
+            .build()
+            .newCall(okhttp3.Request.Builder().url(com.signagex.ai.BuildConfig.BASE_URL).get().build())
+            .execute()
+            .use { true }
+    } catch (e: Exception) {
+        Log.i(TAG, "recovery watchdog: server not reachable (${e.message})")
+        false
+    }
+
     private fun startContentSyncLoop(topic: String) {
         if (contentSyncJob?.isActive == true) return
         contentSyncJob = asyncScope.launch {
@@ -1004,9 +1088,16 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             var lastSentAt = 0L
             while (isActive) {
                 // Connectivity → data savings mode: logs go out in one batch every 15 minutes
-                // instead of every few seconds. Nothing is dropped; the queue just waits.
+                // instead of every few seconds (at once when it is turned off). While offline
+                // they wait in the queue for the next flush instead of being dropped.
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (!com.signagex.ai.data.settings.PlayerConfig.dataSaving || now - lastSentAt >= DATA_SAVING_LOG_INTERVAL_MS) {
+                if (com.signagex.ai.utils.LogFlushPolicy.shouldFlush(
+                        connected = mqttClientHelper.isConnected(),
+                        dataSaving = com.signagex.ai.data.settings.PlayerConfig.dataSaving,
+                        msSinceLastFlush = now - lastSentAt,
+                        intervalMs = DATA_SAVING_LOG_INTERVAL_MS,
+                    )
+                ) {
                     sendPendingLogsToMqtt(topic)
                     lastSentAt = now
                 }

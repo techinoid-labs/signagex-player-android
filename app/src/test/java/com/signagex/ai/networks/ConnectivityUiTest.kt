@@ -33,4 +33,11 @@ class ConnectivityUiTest {
         assertTrue(ConnectivityUi.restartPlayback(showingConnecting = false, paired = false, hasPlaylist = false))
         assertTrue(ConnectivityUi.restartPlayback(showingConnecting = false, paired = true, hasPlaylist = false))
     }
+
+    @Test
+    fun `a screen stopped by the CMS stays stopped when the network drops or comes back`() {
+        assertFalse(ConnectivityUi.showConnecting(paired = true, hasPlaylist = false, stopped = true))
+        assertFalse(ConnectivityUi.restartPlayback(showingConnecting = false, paired = true, hasPlaylist = false, stopped = true))
+        assertFalse(ConnectivityUi.restartPlayback(showingConnecting = false, paired = true, hasPlaylist = true, stopped = true))
+    }
 }
