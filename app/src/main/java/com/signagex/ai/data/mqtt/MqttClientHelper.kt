@@ -538,6 +538,6 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         private val BROKER_URL = BuildConfig.MQTT_BROKER_URL
 
         /** CMS messages handed on with MqttMessageManager.RETAINED_FLAG when the broker replays them. */
-        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign")
+        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign", "action_delete")
     }
 }

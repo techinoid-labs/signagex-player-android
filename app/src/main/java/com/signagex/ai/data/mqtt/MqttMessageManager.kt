@@ -341,7 +341,9 @@ class MqttMessageManager(val context: Context) {
                 InputAction.LOW_RES -> return MqttInstantAction.RemoteViewQuality(com.signagex.ai.data.screencapture.RemoteViewMode.LOW)
                 START_REMOTE_VIEW -> return MqttInstantAction.StartRemoteView
                 STOP_REMOTE_VIEW -> return MqttInstantAction.StopRemoteView
-                ACTION_DELETE -> return MqttInstantAction.DeletePlayer
+                ACTION_DELETE -> return MqttInstantAction.DeletePlayer(
+                    retained = jsonObject.optBoolean(RETAINED_FLAG, false),
+                )
                 InputAction.ACTION_REBOOT -> return MqttInstantAction.Reboot(
                     retained = jsonObject.optBoolean(RETAINED_FLAG, false),
                 )
@@ -454,7 +456,8 @@ class MqttMessageManager(val context: Context) {
         data object StartRemoteView : MqttInstantAction()
         data object StopRemoteView : MqttInstantAction()
         data object NoActionRequired : MqttInstantAction()
-        data object DeletePlayer : MqttInstantAction()
+        /** `action_delete`. [retained] is true for a copy the broker replayed on (re)subscribe. */
+        data class DeletePlayer(val retained: Boolean = false) : MqttInstantAction()
 
         /** `action_reboot`. [retained] is true for a copy the broker replayed on reconnect. */
         data class Reboot(val retained: Boolean) : MqttInstantAction()

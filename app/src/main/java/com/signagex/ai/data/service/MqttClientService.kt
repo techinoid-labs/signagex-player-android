@@ -548,6 +548,10 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
                 return
             }
             if (action == ContentSyncAck.PUBLISH_CAMPAIGN) ContentSyncAck.expect(jsonObject)
+            // The CMS's answer to a pairing: stop announcing at once, not at the next poll.
+            if (action == "action_setup_player" && jsonObject.optBoolean("paired", false)) {
+                onPairingState(paired = true, action = action)
+            }
             if (jsonObject.has("action")) handleInstantActions(jsonObject)
             mqttMessageManager.parse(message)
             if (action in ContentSyncAck.ACK_ON_RECEIPT) {
@@ -569,7 +573,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             }
             is MqttMessageManager.MqttInstantAction.StartRemoteView -> startRemoveView()
             is MqttMessageManager.MqttInstantAction.StopRemoteView -> stopRemoteView()
-            is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer()
+            is MqttMessageManager.MqttInstantAction.DeletePlayer -> deletePlayer(actionType.retained)
             is MqttMessageManager.MqttInstantAction.Reboot -> rebootFromCms(actionType.retained)
             is MqttMessageManager.MqttInstantAction.SendLogs -> uploadDiagnosticLog()
             is MqttMessageManager.MqttInstantAction.CaptureProofScreenshot ->
@@ -910,9 +914,18 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
         )
     }
 
-    private fun deletePlayer() {
+    private fun deletePlayer(retained: Boolean = false) {
+        // The CMS leaves action_delete retained, so every re-subscribe replays it; applying it
+        // reconnects, which replayed it again (about every 2.5 s while unpaired). Applied once
+        // until the screen is paired again; a live delete always applies (PairingAnnounce).
+        val deletedSincePaired = mPref.getBoolean(com.signagex.ai.data.mqtt.PairingAnnounce.PREF_DELETED_SINCE_PAIRED, false)
+        if (!com.signagex.ai.data.mqtt.PairingAnnounce.applyDelete(retained, deletedSincePaired)) {
+            Log.i(TAG, "ignoring the broker's retained delete: already removed, not paired since")
+            return
+        }
         remoteControl.stop("unpaired")
         val topic = mPref.getString(PREF_DEVICE_CODE) ?: return
+        mPref.putBoolean(com.signagex.ai.data.mqtt.PairingAnnounce.PREF_DELETED_SINCE_PAIRED, true)
         mPref.putString(PREF_DEVICE_PLAYLIST, "")
         mPref.putString(com.signagex.ai.data.state.HeldPlaylist.PREF_HELD_PLAYLIST, "")
         mPref.putString(com.signagex.ai.data.state.PlaylistOwner.PREF_PLAYLIST_OWNER, "")
@@ -958,6 +971,41 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
      * ignores it when the playlist is unchanged, so playback is not restarted.
      */
     private var presenceJob: Job? = null
+
+    /** True while the last word from the backend was "not paired, show the code". */
+    @Volatile private var awaitingPairing = false
+    private var pairingAnnounceJob: Job? = null
+
+    /**
+     * Keeps `player_details` coming while the screen waits to be paired (see [com.signagex.ai.data.mqtt.PairingAnnounce]).
+     * It goes out once on subscribe and is not retained, so without this a code typed into the
+     * CMS later than ~15 s after the screen connected found nothing to pair with. Paired again:
+     * the "removed" marker is cleared, so a later delete is applied.
+     */
+    private fun onPairingState(paired: Boolean, action: String?) {
+        val removedMarker = com.signagex.ai.data.mqtt.PairingAnnounce.PREF_DELETED_SINCE_PAIRED
+        if (paired && mPref.getBoolean(removedMarker, false)) mPref.putBoolean(removedMarker, false)
+        awaitingPairing = com.signagex.ai.data.mqtt.PairingAnnounce.awaitingPairing(paired, action)
+        if (!awaitingPairing) {
+            pairingAnnounceJob?.cancel()
+            pairingAnnounceJob = null
+            return
+        }
+        if (pairingAnnounceJob?.isActive == true) return
+        pairingAnnounceJob = asyncScope.launch(IO) {
+            while (isActive && awaitingPairing) {
+                delay(com.signagex.ai.data.mqtt.PairingAnnounce.INTERVAL_MS)
+                if (!awaitingPairing) break
+                val topic = mPref.getString(PREF_DEVICE_CODE)
+                if (topic.isNullOrBlank() || !mqttClientHelper.isConnected()) continue
+                try {
+                    publishPlayerInformation(topic)
+                } catch (e: Exception) {
+                    Log.w(TAG, "pairing announce failed: ${e.message}")
+                }
+            }
+        }
+    }
 
     /**
      * Repeats the retained `online` status while connected, as the Linux player does. It was
@@ -1312,6 +1360,7 @@ class MqttClientService @Inject constructor() : Service(), AccountReceiver,
             mqttSessionCode = code
             createMqttConnection(code)
         }
+        onPairingState(player.paired, player.action)
 
         // The cached snapshot stays fresh even when nothing behavioural moved: the exit
         // dialog renders organisation details straight out of it. A pref write notifies
