@@ -69,6 +69,9 @@ class PlayerActivity : AppCompatActivity() {
     @javax.inject.Inject
     lateinit var nowPlayingReporter: com.signagex.ai.data.nowplaying.NowPlayingReporter
 
+    @javax.inject.Inject
+    lateinit var playbackAnnouncer: com.signagex.ai.data.nowplaying.PlaybackAnnouncer
+
     /** Kiosk campaigns: the schedule and page state (shared with MqttClientService). */
     @javax.inject.Inject
     lateinit var kioskManager: com.signagex.ai.data.kiosk.KioskCampaignManager
@@ -204,6 +207,10 @@ class PlayerActivity : AppCompatActivity() {
                     com.signagex.ai.ui.kiosk.KioskSurface.BLOCK_SCREEN,
                     uiState is ShowParingScreen || uiState is StoppedScreen || uiState is OffHoursScreen,
                 )
+            }
+            // Nothing plays on these screens: the next campaign is announced again (PlaybackAnnouncer).
+            if (uiState is ShowParingScreen || uiState is StoppedScreen || uiState is NoContentScreen || uiState is OffHoursScreen) {
+                playbackAnnouncer.nothingPlaying()
             }
             when (uiState) {
                 is ShowParingScreen -> displayFullScreenFragment(newInstance(uiState.message))
@@ -636,7 +643,7 @@ class PlayerActivity : AppCompatActivity() {
             val fragment = DownloadFragment.newInstance(mediaItems.map { it })
 
             fragment.setListener(object : OnDownloadsCompleteListener {
-                override fun onDownloadsComplete() = playerViewModel.startSignage()
+                override fun onDownloadsComplete() = playerViewModel.onDownloadPassComplete()
             })
 
             displayFullScreenFragment(fragment)

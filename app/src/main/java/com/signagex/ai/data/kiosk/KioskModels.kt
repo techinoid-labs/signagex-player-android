@@ -419,6 +419,65 @@ data class KioskApproval(
     }
 }
 
+/**
+ * Content approved in the CMS to play on this screen while its kiosk runs (`data.interrupts` on
+ * `kiosk_schedule`): between [startsAt] and [endsAt] (UTC millis) the kiosk steps aside and
+ * scheduled signage plays (the server sends only the approved item then). A break never starts
+ * during a customer session (see [KioskBreakPolicy]). Same as the Linux, Windows and Tizen players.
+ */
+data class KioskInterrupt(val id: String, val name: String?, val startsAt: Long, val endsAt: Long) {
+
+    fun activeAt(nowMillis: Long): Boolean = nowMillis >= startsAt && nowMillis < endsAt
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name ?: JSONObject.NULL)
+        .put("starts_at", isoUtc(startsAt))
+        .put("ends_at", isoUtc(endsAt))
+
+    companion object {
+        /** A break is never longer than this from its start, whatever arrives. */
+        const val MAX_MS = 15 * 60_000L
+
+        /** Null without an id, with an unreadable date, or with an end not after the start. */
+        fun fromJson(json: JSONObject?): KioskInterrupt? {
+            if (json == null) return null
+            val id = json.text("id")
+            if (id.isEmpty()) return null
+            val starts = parseIsoUtc(json.text("starts_at")) ?: return null
+            val ends = parseIsoUtc(json.text("ends_at")) ?: return null
+            if (ends <= starts) return null
+            val name = if (json.isNull("name")) null else json.text("name").ifEmpty { null }
+            return KioskInterrupt(id, name, starts, minOf(ends, starts + MAX_MS))
+        }
+    }
+}
+
+/** When an approved break (see [KioskInterrupt]) starts and ends. */
+object KioskBreakPolicy {
+    /**
+     * The break that should be on at [nowMillis]. One in progress runs to its end. A due one
+     * starts only while a kiosk campaign is on and nobody is in a customer session.
+     */
+    fun next(
+        current: KioskInterrupt?,
+        schedule: KioskScheduleSet,
+        kioskActive: Boolean,
+        inSession: Boolean,
+        nowMillis: Long,
+    ): KioskInterrupt? {
+        if (current != null && current.activeAt(nowMillis)) return current
+        if (!kioskActive || inSession) return null
+        return schedule.interruptAt(nowMillis)
+    }
+
+    /** The Device Events line for a break starting. */
+    fun startLine(interrupt: KioskInterrupt): String =
+        "break for approved content${interrupt.name?.let { " ($it)" } ?: ""} until ${isoUtc(interrupt.endsAt)}"
+
+    const val END_LINE = "break over: kiosk back on screen"
+}
+
 /** Everything scheduled on this screen, as last received. */
 data class KioskScheduleSet(
     /** IANA zone of the screen's clock (null: the device's own zone). */
@@ -426,13 +485,19 @@ data class KioskScheduleSet(
     val entries: List<KioskScheduleEntry>,
     /** Clashing campaigns waiting for approval on this screen (not scheduled). */
     val approvals: List<KioskApproval> = emptyList(),
+    /** Breaks for content approved in the CMS (see [KioskInterrupt]). */
+    val interrupts: List<KioskInterrupt> = emptyList(),
 ) {
     val versionIds: Set<String> get() = entries.mapTo(mutableSetOf()) { it.payload.versionId }
+
+    /** The break that should be on at [nowMillis], if any. */
+    fun interruptAt(nowMillis: Long): KioskInterrupt? = interrupts.firstOrNull { it.activeAt(nowMillis) }
 
     fun toJson(): JSONObject = JSONObject()
         .put("time_zone", timeZone ?: JSONObject.NULL)
         .put("campaigns", JSONArray().apply { entries.forEach { put(it.toJson()) } })
         .put("approvals", JSONArray().apply { approvals.forEach { put(it.toJson()) } })
+        .put("interrupts", JSONArray().apply { interrupts.forEach { put(it.toJson()) } })
 
     companion object {
         val EMPTY = KioskScheduleSet(null, emptyList())
@@ -456,7 +521,13 @@ data class KioskScheduleSet(
                     if (requests.add(approval.requestId)) approvals += approval
                 }
             }
-            return KioskScheduleSet(json.text("time_zone").ifEmpty { null }, entries, approvals)
+            val interrupts = mutableListOf<KioskInterrupt>()
+            json.optJSONArray("interrupts")?.let { list ->
+                for (i in 0 until list.length()) {
+                    KioskInterrupt.fromJson(list.optJSONObject(i))?.let { interrupts += it }
+                }
+            }
+            return KioskScheduleSet(json.text("time_zone").ifEmpty { null }, entries, approvals, interrupts)
         }
     }
 }

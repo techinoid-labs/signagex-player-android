@@ -72,6 +72,7 @@ class PlayerViewModel @Inject constructor(
     private val interactivityStore: InteractivityStore,
     private val campaignScheduler: CampaignScheduler,
     private val logManager: LogQueueManager,
+    private val playbackAnnouncer: com.signagex.ai.data.nowplaying.PlaybackAnnouncer,
 ) : ViewModel() {
     companion object {
         private const val TAG = "PlayerViewModel"
@@ -294,6 +295,33 @@ class PlayerViewModel @Inject constructor(
 
     /** The full-screen "connecting" page is what the screen shows. */
     fun isShowingConnecting(): Boolean = _uiManager.value is UIManager.ConnectingScreen
+
+    /** Failure lines sent for the last download pass, so a pass repeating them stays quiet. */
+    private var lastDownloadFailures: Set<String> = emptySet()
+
+    /**
+     * A download pass ended (DownloadFragment): one Device Events line per file still missing,
+     * naming it and saying what happens next (contract C5), then playback as before.
+     */
+    fun onDownloadPassComplete() {
+        try {
+            val lines = mPlaylist.getCampaignList()
+                .flatMap { DownloadHelper.getDownloadableMedia(listOf(it), application) }
+                .distinct()
+                .map { com.signagex.ai.data.downloader.DownloadFailureLine.campaign(it) }
+                .distinct()
+                .take(com.signagex.ai.data.downloader.DownloadFailureLine.MAX_LINES)
+                .toSet()
+            (lines - lastDownloadFailures).forEach { logManager.addLog("player_logs", it, LogLevel.WARNING, "") }
+            lastDownloadFailures = lines
+        } catch (e: Exception) {
+            Log.w(TAG, "download failure lines not built: ${e.message}")
+        }
+        startSignage()
+    }
+
+    /** The CMS stopped this screen (StoppedScreen is what it shows). */
+    fun isShowingStopped(): Boolean = _uiManager.value is UIManager.StoppedScreen
 
     /** Paired: the CMS's record of this screen is stored. */
     fun isPaired(): Boolean = !mPref.getString(PREF_DEVICE_DETAILS).isNullOrEmpty()
@@ -705,13 +733,9 @@ class PlayerViewModel @Inject constructor(
             viewModelScope.launch(Dispatchers.IO) {
                 val freedMb = com.signagex.ai.data.diagnostics.CodecMemoryGuard.restartIfPending()
                 if (freedMb != null) {
-                    logManager.addLog(
-                        "player_logs",
-                        "Freed $freedMb MB of memory held by the screen's video decoder, so playback " +
-                            "stays smooth. Videos on screen may restart for a moment.",
-                        LogLevel.INFO,
-                        "",
-                    )
+                    // Self-healing: local debug log only, not Device Events (contract C9).
+                    Log.i(TAG, "Freed $freedMb MB of memory held by the screen's video decoder, so playback " +
+                        "stays smooth. Videos on screen may restart for a moment.")
                 }
                 withContext(Dispatchers.Main) {
                     codecRestartRunning = false
@@ -751,7 +775,8 @@ class PlayerViewModel @Inject constructor(
                 "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
             )
             _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
-            logManager.addLog("player_logs", "Playing campaign: ${scheduledCampaign.campaign_name} (${scheduledCampaign.campaign_id})", LogLevel.INFO, "")
+            // Straight to MQTT and only when it changes (never batched by data saving): see PlaybackAnnouncer.
+            playbackAnnouncer.playing(scheduledCampaign.campaign_name, scheduledCampaign.campaign_id)
             Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
             if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
                 setDuration(Int.MAX_VALUE)

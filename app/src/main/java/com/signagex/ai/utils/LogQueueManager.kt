@@ -39,7 +39,7 @@ class LogQueueManager {
             sender = "android"
         )
         synchronized(queueLock) {
-            if (logQueue.size >= 200) logQueue.removeFirst()
+            if (logQueue.size >= MAX_QUEUED) logQueue.removeFirst()
             logQueue.addLast(logEntry)
         }
         onNewLogCallback?.invoke(logEntry) // Notify observers
@@ -58,8 +58,22 @@ class LogQueueManager {
         onNewLogCallback = callback
     }
 
+    companion object {
+        /** Lines kept while they wait (data saving, offline); the oldest go first (contract C3). */
+        const val MAX_QUEUED = 300
+    }
+
     // Get the current date and time formatted for logs
      fun getCurrentDateTime(): String {
         return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
     }
+}
+
+/**
+ * When the queued `player_logs` lines go out (December contract C3): only while connected (offline
+ * they wait for the next flush), every tick normally, and once per [intervalMs] in data saving mode.
+ */
+object LogFlushPolicy {
+    fun shouldFlush(connected: Boolean, dataSaving: Boolean, msSinceLastFlush: Long, intervalMs: Long): Boolean =
+        connected && (!dataSaving || msSinceLastFlush >= intervalMs)
 }

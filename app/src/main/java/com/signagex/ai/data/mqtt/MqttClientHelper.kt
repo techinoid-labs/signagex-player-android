@@ -62,12 +62,42 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
     private val maxInitialRetries = 5
     private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /**
+     * When our own connect attempt started (elapsedRealtime), null when none is in flight. The
+     * recovery watchdog stops waiting for one that never finishes (MqttRecoveryPolicy).
+     */
+    @Volatile private var connectingSince: Long? = null
+
+    fun connectingSince(): Long? = connectingSince
+
+    /** Numbers our connect attempts; see the connect listener. */
+    @Volatile private var connectAttempt = 0
+
+    /** The last [connect] call, so a stuck attempt can be started again. */
+    @Volatile private var lastConnect: (() -> Unit)? = null
+
+    /**
+     * A connect attempt that never finished (no success, no failure): build a new client and try
+     * again, instead of waiting for it for good. Does nothing while connected.
+     */
+    fun restartStuckConnect() {
+        val again = lastConnect ?: return
+        retryHandler.post {
+            if (isConnected) return@post
+            Log.w(TAG, "MQTT connect attempt stuck; starting a new one")
+            initialRetryCount = 0
+            retryHandler.removeCallbacksAndMessages(null)
+            again()
+        }
+    }
+
     fun connect(
         onConnected: () -> Unit,
         onConnectionLost: (Any?) -> Unit,
         onMessageReceived: (String, String) -> Unit,
         topic: String,
     ) {
+        lastConnect = { connectInternal(onConnected, onConnectionLost, onMessageReceived, topic) }
         initialRetryCount = 0
         // A retry still pending from an earlier connect would run alongside this one.
         retryHandler.removeCallbacksAndMessages(null)
@@ -115,6 +145,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
 
                     // Update connection status
                     isConnected = true
+                    connectingSince = null
                     com.signagex.ai.data.diagnostics.ConnectivityHistory.connected(reconnect)
                     initialRetryCount = 0  // Reset retry counter on successful connect
 
@@ -179,12 +210,23 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
             })
 
 
+            connectingSince = android.os.SystemClock.elapsedRealtime()
+            // A late answer to an attempt that restartStuckConnect gave up on must not touch the
+            // attempt that replaced it (a retry from it would close the new client).
+            val attempt = ++connectAttempt
             client?.connect(connectOptions, null, object : IMqttActionListener {
                 override fun onSuccess(asyncActionToken: IMqttToken) {
+                    if (attempt != connectAttempt) return
+                    connectingSince = null
                     Log.d(TAG, "Connected to broker: ${asyncActionToken.client.clientId}")
                 }
 
                 override fun onFailure(asyncActionToken: IMqttToken, exception: Throwable?) {
+                    if (attempt != connectAttempt) {
+                        Log.i(TAG, "Ignoring the answer to an abandoned connect attempt: ${exception?.message}")
+                        return
+                    }
+                    connectingSince = null
                     // A network-change reconnect reported here after the automatic reconnect
                     // already succeeded: keep the live connection (see MqttConnectRetry).
                     if (!MqttConnectRetry.shouldRetry((exception as? MqttException)?.reasonCode, isConnected)) {
@@ -230,6 +272,7 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
                 }
             })
         } catch (e: MqttException) {
+            connectingSince = null
             Log.e(TAG, "MQTT exception", e)
         }
     }
@@ -495,6 +538,6 @@ class MqttClientHelper @Inject constructor(private val context: Context) {
         private val BROKER_URL = BuildConfig.MQTT_BROKER_URL
 
         /** CMS messages handed on with MqttMessageManager.RETAINED_FLAG when the broker replays them. */
-        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign")
+        private val RETAINED_TAGGED_ACTIONS = setOf("action_reboot", "publish_campaign", "action_delete")
     }
 }

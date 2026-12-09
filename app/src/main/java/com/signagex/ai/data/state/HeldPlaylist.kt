@@ -16,8 +16,9 @@ import org.json.JSONObject
  * - A publish whose files are all on the screen (reordered, removed, re-timed) applies at once,
  *   and makes an older held one obsolete.
  * - The newest publish replaces an older held one. It is kept in prefs across a restart.
- * - It is applied (and only then acknowledged with content_synced, see [ContentSyncAck.holdPending])
- *   once downloads are allowed: PlayerConfigRuntime checks every 30 s.
+ * - It is answered `content_synced` "held" at once (the CMS shows Syncing), and applied (and only
+ *   then acknowledged "ok", see [ContentSyncAck.holdPending]) once downloads are allowed:
+ *   PlayerConfigRuntime checks every 30 s.
  * - Unpairing or a new pairing drops it with the cached playlist.
  *
  * Same contract as the Windows, Linux and Tizen players.

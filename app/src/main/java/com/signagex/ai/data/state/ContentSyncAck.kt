@@ -62,12 +62,20 @@ object ContentSyncAck {
         pending += Push(push.optString("action"), push.syncId())
     }
 
-    /** The publish just received is held: its push (and any it superseded) waits for [releaseHeld]. */
+    /**
+     * The publish just received is held: its push (and any it superseded) waits for [releaseHeld].
+     *
+     * Returns a `held` acknowledgement for each push that was not already held, to publish now, so
+     * the CMS shows the screen as Syncing (not Sync Issue after 20 s) while it waits for its
+     * download rules. The `ok` follows from the pass that applies the publish. A push already
+     * reported held (an older held publish, replaced by this one) is not reported again.
+     */
     @Synchronized
-    fun holdPending() {
+    fun holdPending(): List<JSONObject> {
         val campaigns = pending.filter { it.receivedAction == PUBLISH_CAMPAIGN }
         heldPushes += campaigns
         pending.removeAll(campaigns)
+        return campaigns.map { build(it.receivedAction, it.syncId, null, STATUS_HELD) }
     }
 
     /** The held publish is applied now, or a newer one replaced it: the next pass acknowledges them. */
@@ -156,11 +164,14 @@ object ContentSyncAck {
 
     fun build(push: JSONObject): JSONObject = build(push.optString("action"), push.syncId(), null)
 
-    private fun build(receivedAction: String, syncId: String?, error: String?) =
+    /** `content_synced` status: received, applied once the download rules allow (backend c4e387d2). */
+    const val STATUS_HELD = "held"
+
+    private fun build(receivedAction: String, syncId: String?, error: String?, status: String? = null) =
         JSONObject().apply {
             put("action", ACTION)
             // Never "online"/"offline": the CMS reads those as a heartbeat.
-            put("status", if (error == null) "ok" else "error")
+            put("status", status ?: if (error == null) "ok" else "error")
             put("received_action", receivedAction)
             syncId?.let { put("sync_id", it) }
             error?.let { put("error", it.take(MAX_ERROR_LENGTH)) }

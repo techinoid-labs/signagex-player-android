@@ -19,16 +19,20 @@ import com.signagex.ai.ui.player.PlayerViewModel
  * and anything published meanwhile arrives then.
  */
 object ConnectivityUi {
-    /** Network lost: the "connecting" page only when there is nothing to play. */
-    fun showConnecting(paired: Boolean, hasPlaylist: Boolean): Boolean = !paired || !hasPlaylist
+    /**
+     * Network lost: the "connecting" page only when there is nothing to play. A screen stopped by
+     * the CMS keeps its stopped page (contract C4).
+     */
+    fun showConnecting(paired: Boolean, hasPlaylist: Boolean, stopped: Boolean = false): Boolean =
+        !stopped && (!paired || !hasPlaylist)
 
     /**
      * Network back: start playback when the "connecting" page is what the screen shows, or when
      * nothing could be playing anyway (not paired, no playlist: as before). A screen playing its
      * content is left alone instead of restarting from the first item.
      */
-    fun restartPlayback(showingConnecting: Boolean, paired: Boolean, hasPlaylist: Boolean): Boolean =
-        showingConnecting || !paired || !hasPlaylist
+    fun restartPlayback(showingConnecting: Boolean, paired: Boolean, hasPlaylist: Boolean, stopped: Boolean = false): Boolean =
+        !stopped && (showingConnecting || !paired || !hasPlaylist)
 }
 
 class NetworkReceiver(private val playerViewModel: PlayerViewModel) : BroadcastReceiver() {
@@ -43,6 +47,8 @@ class NetworkReceiver(private val playerViewModel: PlayerViewModel) : BroadcastR
                     playerViewModel.isShowingConnecting(),
                     playerViewModel.isPaired(),
                     playerViewModel.hasCachedPlaylist(),
+                    // Stopped by the CMS: stays stopped; the player/connection poll resumes it.
+                    stopped = playerViewModel.isShowingStopped(),
                 )
             ) {
                 Log.i(TAG, "network back: starting playback")
@@ -50,7 +56,7 @@ class NetworkReceiver(private val playerViewModel: PlayerViewModel) : BroadcastR
             } else {
                 Log.i(TAG, "network back: playback left alone")
             }
-        } else if (ConnectivityUi.showConnecting(playerViewModel.isPaired(), playerViewModel.hasCachedPlaylist())) {
+        } else if (ConnectivityUi.showConnecting(playerViewModel.isPaired(), playerViewModel.hasCachedPlaylist(), playerViewModel.isShowingStopped())) {
             Log.i(TAG, "network lost with nothing to play: showing the connecting page")
             playerViewModel.showConnectingScreen()
         } else {
