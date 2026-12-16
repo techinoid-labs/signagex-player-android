@@ -124,6 +124,16 @@ class PlayerActivity : AppCompatActivity() {
 
         @Volatile
         private var lastConsentRequestAt = 0L
+
+        /**
+         * Until when a consent dialog is (or may still be) on screen. The CMS re-sends
+         * start_remote_view every ~10 s while it waits; relaunching the dialog for each one
+         * stacked dialogs and re-armed the watchdog, so the prompt covered the playlist for
+         * minutes (Amino H200, 2026-12-16). Shared across instances, with a safety expiry in
+         * case the dialog's result never arrives.
+         */
+        @Volatile
+        private var consentOpenUntil = 0L
     }
 
     private lateinit var mMainUI: ConstraintLayout
@@ -296,22 +306,45 @@ class PlayerActivity : AppCompatActivity() {
         kioskSurface?.release()
         kioskSurface = null
         exitConfirmationDialog.dismiss()
+        if (consentPending) consentOpenUntil = 0L
         consentWatchdog.removeCallbacksAndMessages(null)
         locationPermissionWatchdog.removeCallbacksAndMessages(null)
         LocalBroadcastManager.getInstance(this).unregisterReceiver(projectionRequestReceiver)
         super.onDestroy()
     }
 
+    /**
+     * True when the only reason we were paused is one of our own system dialogs (screen-capture
+     * consent, location permission) sitting on top. Those are dialogs, so the player stays
+     * visible and only gets onPause: the zones keep playing underneath (they only stop in
+     * onStop). Reloading the campaign when the dialog closes just restarted the content from
+     * the beginning, and the cut-short items were reported as completed plays.
+     */
+    private var pausedForOwnDialog = false
+
     override fun onPause() {
         com.signagex.ai.data.remote.RemoteRecovery.playerForeground = false
+        if (consentPending || locationPermissionPending) pausedForOwnDialog = true
         super.onPause()
+    }
+
+    override fun onStop() {
+        // Fully hidden after all (a full-screen consent screen on some ROMs, or the user left
+        // the app): the zones have stopped, so the next resume must rebuild them.
+        pausedForOwnDialog = false
+        super.onStop()
     }
 
     override fun onResume() {
         com.signagex.ai.data.remote.RemoteRecovery.playerForeground = true
         setFullScreenMode()
-        // SGX-012: Pass 'this' so applySettings can call applyScreenPowerMode with an Activity reference
-        playerViewModel.startSession(activity = this)
+        if (pausedForOwnDialog) {
+            pausedForOwnDialog = false
+            Log.d(TAG, "back from our own dialog — playback left running")
+        } else {
+            // SGX-012: Pass 'this' so applySettings can call applyScreenPowerMode with an Activity reference
+            playerViewModel.startSession(activity = this)
+        }
         super.onResume()
     }
 
@@ -399,12 +432,20 @@ class PlayerActivity : AppCompatActivity() {
             Log.d(TAG, "media projection is already running ....!")
             return
         }
+        if (SystemClock.elapsedRealtime() < consentOpenUntil) {
+            // One dialog at a time, and its 45 s timer is not restarted by repeat requests.
+            // requestedForRemoteView was already set by the caller, so a "Start now" on the
+            // dialog that is showing still starts remote view.
+            Log.d(TAG, "screen-capture consent dialog already showing — repeat request ignored")
+            return
+        }
         try {
             val mProjectionManager =
                 getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(
                 mProjectionManager.createScreenCaptureIntent(), REQUEST_CODE_CAPTURE_PERMISSION
             )
+            consentOpenUntil = SystemClock.elapsedRealtime() + CONSENT_TIMEOUT_MS + 5_000L
 
             // SGX-FTV: on an unprovisioned player nothing can confirm the dialog for us, and
             // a consent dialog parked on top of the playlist is worse than no remote view.
@@ -417,6 +458,7 @@ class PlayerActivity : AppCompatActivity() {
                     Log.w(TAG, "screen-capture consent not confirmed — dismissing the dialog")
                     finishActivity(REQUEST_CODE_CAPTURE_PERMISSION)
                     consentPending = false
+                    consentOpenUntil = 0L
                     requestedForRemoteView = false
                 }
             }, CONSENT_TIMEOUT_MS)
@@ -425,6 +467,7 @@ class PlayerActivity : AppCompatActivity() {
             Log.e(TAG, "screen-capture consent could not be requested", e)
             requestedForRemoteView = false
             consentPending = false
+            consentOpenUntil = 0L
         }
     }
 
@@ -433,6 +476,7 @@ class PlayerActivity : AppCompatActivity() {
         if (requestCode != REQUEST_CODE_CAPTURE_PERMISSION) return
 
         consentPending = false
+        consentOpenUntil = 0L
         consentWatchdog.removeCallbacksAndMessages(null)
 
         if (resultCode == Activity.RESULT_OK && data != null) {
