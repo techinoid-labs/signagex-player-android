@@ -338,7 +338,14 @@ public class MqttService extends Service implements MqttTraceHandler {
      */
     public void close(String clientHandle) {
         MqttConnection client = getConnection(clientHandle);
-        client.close();
+        // A closed connection can never connect again. Forget it, as disconnect() does, so the
+        // next client with the same id gets a fresh connection; otherwise every retry after a
+        // failed first connect reused the closed one and failed with "Client is closed" (32111).
+        // Kept when the close did not happen (still connecting or connected), so two live
+        // connections with the same client id never exist at once.
+        if (client.close()) {
+            connections.remove(clientHandle);
+        }
     }
 
     /**

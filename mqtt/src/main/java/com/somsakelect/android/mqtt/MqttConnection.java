@@ -380,15 +380,18 @@ class MqttConnection implements MqttCallbackExtended {
      * Close connection from the server
      *
      */
-    void close() {
+    boolean close() {
         service.traceDebug(TAG, "close()");
         try {
             if (myClient != null) {
                 myClient.close();
             }
+            return true;
         } catch (MqttException e) {
             // Pass a new bundle, let handleException stores error messages.
             handleException(new Bundle(), e);
+            // Still connecting or connected: the client is not closed, keep it.
+            return false;
         }
     }
 
