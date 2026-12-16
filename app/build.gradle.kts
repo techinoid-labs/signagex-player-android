@@ -33,8 +33,8 @@ android {
         buildConfigField("String", "REMOTE_VIEW_PUBLIC_KEY", "\"${remoteViewPublicKey}\"")
         minSdk = 21
         targetSdk = 36
-        versionCode = 31
-        versionName = "1.0.31"
+        versionCode = 33
+        versionName = "1.0.33"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
