@@ -50,6 +50,11 @@ abstract class BaseFragment : Fragment() {
         media?.let { playlistController?.nextMedia() }
     }
 
+    /** This item could not be shown: reported as a failed play with [errorMessage]. */
+    fun reportMediaFailed(errorMessage: String) {
+        media?.let { playlistController?.mediaFailed(errorMessage, it) }
+    }
+
     companion object {
         const val EXTRA_MEDIA = " "
     }

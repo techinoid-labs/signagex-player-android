@@ -31,7 +31,7 @@ import javax.inject.Singleton
  *  - On 5xx / network errors the batch stays queued, the next attempt backs off (30 s … 15 min),
  *    and the batch is also published over **MQTT as a fallback**. The CMS de-duplicates by
  *    `client_event_id`, so an entry that later also lands over REST is not counted twice.
- *    MQTT-only entries are dropped after 24 h.
+ *    An entry stays queued until REST confirms it (contract v3 §4.4), at most 30 days.
  *  - Signed with the screen's key when it has one ([PopKeyStore]), unsigned v1 otherwise.
  *
  * Excludes ad-slot media — ad-slot PoP is handled by
@@ -59,30 +59,32 @@ class ContentProofOfPlayPublisher @Inject constructor(
     }
 
     /**
-     * Reports a completed content play.
-     * Silently skips ad-slot content.
+     * Reports a play that ended ([ending]): `completed` when it had its full time, `partial`
+     * with `completion_percent` when it was cut short, nothing when it was on screen for less
+     * than the minimum (contract v3 §4.1, D1). Silently skips ad-slot content.
      */
-    fun reportCompletedPlay(tracker: ContentPlayTracker) {
+    fun reportEnded(tracker: ContentPlayTracker, ending: PlayRules.Ending, nowMs: Long = System.currentTimeMillis()) {
         if (isAdSlot(tracker)) return
-        recordPlay(tracker, ContentPlayReport.STATUS_COMPLETED)
+        val elapsedMs = tracker.getElapsedMs(nowMs)
+        when (val outcome = PlayRules.decide(ending, elapsedMs, tracker.expectedSeconds, tracker.isVideo, tracker.partial)) {
+            PlayRules.Outcome.Completed -> recordPlay(tracker, ContentPlayReport.STATUS_COMPLETED, elapsedMs)
+            is PlayRules.Outcome.Partial ->
+                recordPlay(tracker, ContentPlayReport.STATUS_PARTIAL, elapsedMs, percent = outcome.percent)
+            PlayRules.Outcome.Nothing ->
+                Log.d(TAG, "${tracker.mediaItem.id} was on screen ${elapsedMs}ms — too short to be a play")
+        }
     }
 
     /**
-     * Reports a content play a web app cut short (`status: "partial"`).
-     * Silently skips ad-slot content.
+     * Reports a play that could not happen: the file is missing or broken, the decoder failed,
+     * or this player has no renderer for it. Silently skips ad-slot content.
      */
-    fun reportPartialPlay(tracker: ContentPlayTracker) {
+    fun reportFailedPlay(tracker: ContentPlayTracker, errorMessage: String) {
         if (isAdSlot(tracker)) return
-        recordPlay(tracker, ContentPlayReport.STATUS_PARTIAL)
-    }
-
-    /**
-     * Reports a failed content play.
-     * Silently skips ad-slot content.
-     */
-    fun reportFailedPlay(tracker: ContentPlayTracker) {
-        if (isAdSlot(tracker)) return
-        recordPlay(tracker, ContentPlayReport.STATUS_FAILED)
+        recordPlay(
+            tracker, ContentPlayReport.STATUS_FAILED, tracker.getElapsedMs(),
+            errorMessage = errorMessage.take(MAX_ERROR_LENGTH),
+        )
     }
 
     /**
@@ -96,20 +98,28 @@ class ContentProofOfPlayPublisher @Inject constructor(
         return tracker.mediaItem.mediaType == MEDIA_TYPE_AD_SLOT
     }
 
-    private fun recordPlay(tracker: ContentPlayTracker, status: String) {
+    private fun recordPlay(
+        tracker: ContentPlayTracker,
+        status: String,
+        elapsedMs: Long,
+        percent: Int? = null,
+        errorMessage: String? = null,
+    ) {
         // Signage under a kiosk campaign is not seen by anyone: not a play.
         if (com.signagex.ai.data.kiosk.KioskCoverage.coveredDuring(tracker.startTimeMs)) {
             Log.d(TAG, "${tracker.mediaItem.id} was covered by a kiosk campaign — not reported")
             return
         }
-        // Contract §2: only media items carrying an `item_id` are library content. Anything else
-        // (web apps, compositions, text) would come back as "Content not found".
-        val contentId = tracker.mediaItem.item_id?.takeIf { it.isNotBlank() }
-        if (contentId == null) {
-            Log.d(TAG, "No item_id on ${tracker.mediaItem.id} (${tracker.mediaItem.mediaType}) — not reported")
+        // Library media is reported by its `item_id` (contract §2); web apps and Photo Walls by
+        // their instance id with `entity_type: web_app` (v3 §7). Anything else (text,
+        // compositions) has no proof of play and would come back as "Content not found".
+        val target = tracker.target
+        if (target == null) {
+            Log.d(TAG, "Nothing to report for ${tracker.mediaItem.id} (${tracker.mediaItem.mediaType})")
             return
         }
-        val elapsed = tracker.getElapsedSeconds()
+        val contentId = target.contentId
+        val elapsed = (elapsedMs / 1000).toInt()
         val play = PlayRecord(
             contentId = contentId,
             playedAtMs = tracker.startTimeMs,
@@ -120,6 +130,10 @@ class ContentProofOfPlayPublisher @Inject constructor(
             campaignId = tracker.campaignId?.takeIf { it.isNotBlank() },
             zoneId = tracker.zoneId,
             zoneName = tracker.zoneName,
+            entityType = target.entityType,
+            sourcePlaylistId = tracker.sourcePlaylistId,
+            completionPercent = percent,
+            errorMessage = errorMessage,
         )
 
         synchronized(lock) {
@@ -129,8 +143,9 @@ class ContentProofOfPlayPublisher @Inject constructor(
         }
         Log.d(
             TAG,
-            "Recorded play locally: content_id=$contentId, status=$status, " +
-                "reason=${play.playbackReason}, touched=${play.userTouched}, elapsed=${elapsed}s",
+            "Recorded play locally: content_id=$contentId, entity=${target.entityType ?: "media"}, " +
+                "status=$status, percent=$percent, reason=${play.playbackReason}, " +
+                "touched=${play.userTouched}, elapsed=${elapsed}s, error=$errorMessage",
         )
     }
 
@@ -232,7 +247,7 @@ class ContentProofOfPlayPublisher @Inject constructor(
         }
 
         val pruned = withQueue { it.prune(System.currentTimeMillis()) }
-        if (pruned > 0) Log.i(TAG, "Dropped $pruned PoP entries (MQTT-only for 24h or older than 30 days)")
+        if (pruned > 0) Log.i(TAG, "Dropped $pruned PoP entries older than 30 days")
         if (synchronized(lock) { queueLocked().isEmpty() }) {
             consecutiveFailures = 0
             return PUBLISH_INTERVAL_MS
@@ -361,6 +376,7 @@ class ContentProofOfPlayPublisher @Inject constructor(
         private const val MAX_BATCH_SIZE = 200
         private const val MAX_BATCHES_PER_ROUND = 10
         private const val BATCH_GAP_MS = 500L
+        private const val MAX_ERROR_LENGTH = 200
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }

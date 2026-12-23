@@ -17,6 +17,14 @@ data class PlayRecord(
     val campaignId: String? = null,
     val zoneId: Int? = null,
     val zoneName: String? = null,
+    /** `web_app` for web apps and Photo Walls; null for library media. */
+    val entityType: String? = null,
+    /** The playlist the item played from, when known. */
+    val sourcePlaylistId: String? = null,
+    /** Partial plays: share of the turn on screen, 1-99. */
+    val completionPercent: Int? = null,
+    /** Failed plays: why it could not be shown. */
+    val errorMessage: String? = null,
 )
 
 /**
@@ -39,13 +47,18 @@ data class PendingContentPlay(
     val campaignId: String? = null,
     val zoneId: Int? = null,
     val zoneName: String? = null,
+    val entityType: String? = null,
+    val sourcePlaylistId: String? = null,
+    /** Sum of the partial plays' percentages; sent as their average. 0 = none recorded. */
+    val percentTotal: Long = 0,
+    val errorMessage: String? = null,
     /**
      * True once the entry was offered to the CMS over any channel. A sealed entry never takes
      * more plays: the CMS may already hold it under this `client_event_id`, and would skip a
      * bigger version as a duplicate (contract §6). New plays open a new entry instead.
      */
     val sealed: Boolean = false,
-    /** First successful MQTT fallback publish; the 24 h MQTT-only clock starts here. */
+    /** First successful MQTT fallback publish (kept for the logs; no longer drops the entry). */
     val firstMqttAtMs: Long? = null,
     val lastMqttAtMs: Long? = null,
 ) {
@@ -61,6 +74,12 @@ data class PendingContentPlay(
         campaignId = campaignId,
         zoneId = zoneId,
         zoneName = zoneName,
+        entityType = entityType,
+        sourcePlaylistId = sourcePlaylistId,
+        completionPercent = if (status == ContentPlayReport.STATUS_PARTIAL && percentTotal > 0 && playCount > 0) {
+            (percentTotal / playCount).toInt().coerceIn(1, 99)
+        } else null,
+        errorMessage = if (status == ContentPlayReport.STATUS_FAILED) errorMessage else null,
     )
 }
 
@@ -68,8 +87,10 @@ data class PendingContentPlay(
  * The proof-of-play queue logic, free of Android so it can be unit tested. NOT thread safe:
  * [ContentProofOfPlayPublisher] guards every call with its lock.
  *
- * Bucketing (contract v2 §1.2): one open entry per content + UTC day + status + reason. Plays
- * from different UTC days are never merged, and `played_at` is the last play of the entry.
+ * Bucketing (contract v2 §1.2, v3): one open entry per content + UTC day + status + reason +
+ * campaign + playlist + entity type (+ error for failed plays). Plays from different UTC days or different
+ * campaigns are never merged, so a campaign's plays are never counted under another one.
+ * `played_at` is the last play of the entry.
  */
 class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
     private val items: MutableList<PendingContentPlay> = initial.toMutableList()
@@ -85,6 +106,9 @@ class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
         val index = items.indexOfFirst {
             !it.sealed && it.contentId == play.contentId && it.utcDay == day &&
                 it.status == play.status && it.playbackReason == reason &&
+                it.campaignId == play.campaignId && it.entityType == play.entityType &&
+                it.sourcePlaylistId == play.sourcePlaylistId &&
+                it.errorMessage == play.errorMessage &&
                 it.playCount < MAX_PLAY_COUNT
         }
         if (index >= 0) {
@@ -94,10 +118,11 @@ class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
                 playbackTime = e.playbackTime + seconds,
                 lastPlayedAtMs = maxOf(e.lastPlayedAtMs, play.playedAtMs),
                 userTouched = e.userTouched || play.userTouched,
-                // Diagnostics fields describe the most recent play (contract §5).
-                campaignId = play.campaignId ?: e.campaignId,
+                // Diagnostics fields describe the most recent play (contract §5). The campaign is
+                // part of the match above, so it is never overwritten.
                 zoneId = play.zoneId ?: e.zoneId,
                 zoneName = play.zoneName ?: e.zoneName,
+                percentTotal = e.percentTotal + (play.completionPercent ?: 0),
             )
         } else {
             items.add(
@@ -114,6 +139,10 @@ class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
                     campaignId = play.campaignId,
                     zoneId = play.zoneId,
                     zoneName = play.zoneName,
+                    entityType = play.entityType,
+                    sourcePlaylistId = play.sourcePlaylistId,
+                    percentTotal = (play.completionPercent ?: 0).toLong(),
+                    errorMessage = play.errorMessage,
                 )
             )
         }
@@ -155,16 +184,16 @@ class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
     }
 
     /**
-     * Drops entries delivered MQTT-only for 24 h (contract v2 §2) and plays older than 30 days
-     * (contract §8). Returns how many were removed.
+     * Drops plays older than 30 days (contract §8). Returns how many were removed.
+     *
+     * An entry sent only over MQTT stays until REST confirms it (contract v3 §4.4): an MQTT
+     * publish is not a confirmation, and a message that arrived while the CMS restarted is
+     * lost. Before, such entries were dropped after 24 h. The CMS de-duplicates by
+     * `client_event_id`, so sending it again over REST never counts it twice.
      */
     fun prune(nowMs: Long): Int {
         val before = items.size
-        items.removeAll { e ->
-            val mqttAt = e.firstMqttAtMs
-            (mqttAt != null && nowMs - mqttAt >= MQTT_ONLY_RETENTION_MS) ||
-                nowMs - e.lastPlayedAtMs >= MAX_AGE_MS
-        }
+        items.removeAll { e -> nowMs - e.lastPlayedAtMs >= MAX_AGE_MS }
         return before - items.size
     }
 
@@ -186,7 +215,6 @@ class ContentPopQueue(initial: List<PendingContentPlay> = emptyList()) {
         const val MAX_PLAY_COUNT = 86_400
         const val MAX_ENTRIES = 5_000
         const val MQTT_RESEND_MS = 15 * 60_000L
-        const val MQTT_ONLY_RETENTION_MS = 24 * 60 * 60_000L
         const val MAX_AGE_MS = 30L * 24 * 60 * 60_000L
 
         // SimpleDateFormat is not thread safe, so each call gets its own instance.

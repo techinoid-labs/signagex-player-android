@@ -234,7 +234,7 @@ class PlayerActivity : AppCompatActivity() {
                 is ConnectingScreen -> displayFullScreenFragment(ConnectingFragment())
                 is ApplyRotation -> handleRotation(uiState.rotation)
                 is DownloadingScreen -> downloadingScreen(uiState.mediaList)
-                is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason)
+                is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason, uiState.turnSeconds, uiState.turnEndsAtMs)
                 is OffHoursScreen -> {
                     displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
                     nowPlayingReporter.screenShown(NowPlaying.KEY_OFF_HOURS, NowPlaying.REASON_OFF_HOURS)
@@ -504,13 +504,20 @@ class PlayerActivity : AppCompatActivity() {
     private var currentCampaignId: String? = null
     private var currentCampaignResolution: Resolution = Resolution(1280, 720)
     private var currentPlaybackReason: String = ContentPlayReport.REASON_SCHEDULED
+    /** The layout's time on screen and when it runs out (see [PlayerViewModel.UIManager.DisplayMedia]). */
+    private var currentTurnSeconds: Int? = null
+    private var currentTurnEndsAtMs: Long? = null
 
     private fun displayMedia(
         campaign: Campaign,
         playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
+        turnSeconds: Int? = null,
+        turnEndsAtMs: Long? = null,
     ) {
         currentCampaignId = campaign.campaign_id
         currentPlaybackReason = playbackReason
+        currentTurnSeconds = turnSeconds
+        currentTurnEndsAtMs = turnEndsAtMs
         currentCampaignResolution = campaign.resolution
         // Two displays can land back to back (a playlist push right after start-up). The zone
         // fragments of the first were still pending when the second removed their container,
@@ -562,6 +569,8 @@ class PlayerActivity : AppCompatActivity() {
                     ZoneFragment.newInstance(
                         zone, campaign.campaign_id, campaign.resolution, playbackReason,
                         mainZone = index == 0,
+                        turnSeconds = turnSeconds,
+                        turnEndsAtMs = turnEndsAtMs,
                     ),
                     layout.id
                 )
@@ -647,6 +656,8 @@ class PlayerActivity : AppCompatActivity() {
         val campaignId = currentCampaignId.orEmpty()
         val fragment = ZoneFragment.newInstance(
             zone, campaignId, currentCampaignResolution, currentPlaybackReason,
+            turnSeconds = currentTurnSeconds,
+            turnEndsAtMs = currentTurnEndsAtMs,
         )
         loadZoneFragment(fragment, id)
     }

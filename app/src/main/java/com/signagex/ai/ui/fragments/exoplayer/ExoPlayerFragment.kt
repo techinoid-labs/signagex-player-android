@@ -147,10 +147,10 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
             // including source and parse errors — which sent debugging down the wrong path
             // entirely on the truncated-download bug. Report what actually happened.
             Log.w(TAG, "Skipping immediately: ${error.errorCodeName} (${error.message})")
-            playNextMedia()
+            reportMediaFailed("video_error: ${error.errorCodeName}")
         } else {
             Handler(Looper.getMainLooper()).postDelayed({
-                playNextMedia()
+                if (isAdded) reportMediaFailed("video_error: ${error.errorCodeName}")
             }, 3000)
         }
     }

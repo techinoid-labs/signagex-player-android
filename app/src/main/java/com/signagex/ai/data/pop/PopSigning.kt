@@ -67,7 +67,9 @@ object PopEnvelope {
         if (keyHex != null) {
             signInto(body, playerCode, contentsJson(entries), keyHex, tsSec)
         } else {
-            // v1 body. No `sender`: a CMS older than v2 rejects unknown REST fields with a 400.
+            // v1 body. `sender` is accepted on REST since Reports phase 7 (contract v3 §2);
+            // production has it, and this build already sends other v3 fields.
+            body.addProperty("sender", SENDER)
             body.add("contents", gson.toJsonTree(entries))
         }
         return gson.toJson(body)

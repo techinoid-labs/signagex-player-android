@@ -135,7 +135,11 @@ class PopKeyStore @Inject constructor(
         private const val KEY_PLAYER_CODE = "pop.key.player_code"
         private const val KEY_MISSING_WARNED_AT = "pop.key.missing_warned_at"
         private const val RETRY_FAILED_MS = 15 * 60_000L
-        private const val RETRY_NO_KEY_MS = 60 * 60_000L
+        /**
+         * After 409 with no key stored, ask again this often, so a "Reset reporting key" in the
+         * CMS is picked up within minutes (it was an hour). One cheap request per screen.
+         */
+        private const val RETRY_NO_KEY_MS = 10 * 60_000L
 
         const val KEY_MISSING_LOG =
             "Proof of play is being refused: this screen no longer has its reporting key " +

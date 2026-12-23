@@ -2,7 +2,7 @@ package com.signagex.ai.data.pop
 
 /**
  * When to tell the CMS that this screen lost its proof-of-play key (the CMS answers 409
- * `key_exists` while nothing is stored locally). The key request repeats every hour, so
+ * `key_exists` while nothing is stored locally). The key request repeats every 10 minutes, so
  * without this the warning would flood Device Events.
  *
  * Warn on the first detection, then at most once per [repeatMs] while it lasts. Once a key is

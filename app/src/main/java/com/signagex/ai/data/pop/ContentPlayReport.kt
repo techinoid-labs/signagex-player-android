@@ -26,12 +26,20 @@ data class ContentPlayReport(
     @SerializedName("campaign_id") val campaignId: String? = null,
     @SerializedName("zone_id") val zoneId: Int? = null,
     @SerializedName("zone_name") val zoneName: String? = null,
+    /** Contract v3: `web_app` for web apps and Photo Walls; left out for library media. */
+    @SerializedName("entity_type") val entityType: String? = null,
+    /** Contract v3: the playlist the item played from (a playlist in a campaign zone). */
+    @SerializedName("source_playlist_id") val sourcePlaylistId: String? = null,
+    /** Partial plays only: how much of the turn (or 300 s slice) was on screen, 1-99. */
+    @SerializedName("completion_percent") val completionPercent: Int? = null,
+    /** Failed plays only: why the item could not be shown. */
+    @SerializedName("error_message") val errorMessage: String? = null,
 ) {
     companion object {
         const val STATUS_COMPLETED = "completed"
         const val STATUS_FAILED = "failed"
 
-        /** Ended early on purpose by a web app (`stopThisItem` / `stopCurrentCampaign`). */
+        /** Cut short (layout change, schedule, app hidden) or ended early by a web app. */
         const val STATUS_PARTIAL = "partial"
 
         const val REASON_SCHEDULED = "scheduled"

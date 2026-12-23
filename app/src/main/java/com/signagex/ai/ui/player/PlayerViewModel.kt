@@ -141,7 +141,28 @@ class PlayerViewModel @Inject constructor(
             val playbackType: String,
             /** Proof-of-play `playback_reason` for everything this layout plays. */
             val playbackReason: String = com.signagex.ai.data.pop.ContentPlayReport.REASON_SCHEDULED,
-        ) : UIManager()
+            /**
+             * How long the layout stays on screen before something else takes its place (its
+             * turn in the screen loop, an on-demand run, a trigger's time). Null: until replaced.
+             * Proof of play uses it to tell the end of a turn from a cut (contract v3 §4.1).
+             */
+            val turnSeconds: Int? = null,
+            /** [SystemClock.elapsedRealtime] when that time runs out; null with [turnSeconds]. */
+            val turnEndsAtMs: Long? = null,
+        ) : UIManager() {
+            companion object {
+                /** A layout shown for [turnSeconds] from now (null: until something replaces it). */
+                fun timed(
+                    campaign: com.signagex.ai.domain.model.campaign.Campaign,
+                    playbackType: String,
+                    playbackReason: String,
+                    turnSeconds: Int?,
+                ) = DisplayMedia(
+                    campaign, playbackType, playbackReason, turnSeconds,
+                    turnSeconds?.let { SystemClock.elapsedRealtime() + it * 1000L },
+                )
+            }
+        }
 
         /** Outside the working schedule (Player Configuration → Schedule). */
         data class OffHoursScreen(val state: WorkingHours.State.Closed) : UIManager()
@@ -769,23 +790,27 @@ class PlayerViewModel @Inject constructor(
 
             // Update current playing campaign ID
             currentPlayingCampaignId = scheduledCampaign.campaign_id
+            // Its time on screen: one campaign alone plays forever (no timer); otherwise it is
+            // always timed. A length that was not a whole number set no timer at all, so the
+            // screen stayed on this campaign for good; 0 (a campaign saved without a length)
+            // switched away at once.
+            val turnSeconds = if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) null
+                else campaignSeconds(scheduledCampaign)
 
             Log.i(
                 TAG,
                 "display next campaign !!!! ${scheduledCampaign.zones.size} (ID: ${scheduledCampaign.campaign_id})"
             )
-            _uiManager.postValue(UIManager.DisplayMedia(scheduledCampaign, "playbackType"))
+            _uiManager.postValue(
+                UIManager.DisplayMedia.timed(
+                    scheduledCampaign, "playbackType",
+                    com.signagex.ai.data.pop.ContentPlayReport.REASON_SCHEDULED, turnSeconds,
+                )
+            )
             // Straight to MQTT and only when it changes (never batched by data saving): see PlaybackAnnouncer.
             playbackAnnouncer.playing(scheduledCampaign.campaign_name, scheduledCampaign.campaign_id)
             Log.d(TAG, "campaign size ${mPlaylist.getCampaignList().size}")
-            if (mPlaylist.getCampaignList().count { !it.isOnDemand } == 1) {
-                setDuration(Int.MAX_VALUE)
-            } else {
-                // Always timed. A length that was not a whole number set no timer at all, so
-                // the screen stayed on this campaign for good; 0 (a campaign saved without a
-                // length) switched away at once.
-                setDuration(campaignSeconds(scheduledCampaign))
-            }
+            setDuration(turnSeconds ?: Int.MAX_VALUE)
             Log.i(TAG, "duration: ${scheduledCampaign.campaign_settings.duration}")
         } finally {
             isDisplayingCampaign = false
@@ -961,15 +986,17 @@ class PlayerViewModel @Inject constructor(
         onDemandCampaignId = campaignId
         currentPlayingCampaignId = campaignId
         logManager.addLog("player_logs", "On-demand: playing ${campaign.campaign_name} ($campaignId), repeat $repeat", LogLevel.INFO, "")
-        _uiManager.postValue(
-            UIManager.DisplayMedia(
-                campaign,
-                "playbackType",
-                playbackReason = com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND,
-            )
-        )
         val oneRun = campaignSeconds(campaign) * 1000L
         val total = if (repeat <= 0) millisToMidnight() else oneRun * repeat
+        _uiManager.postValue(
+            UIManager.DisplayMedia.timed(
+                campaign,
+                "playbackType",
+                com.signagex.ai.data.pop.ContentPlayReport.REASON_ON_DEMAND,
+                // Until midnight: as good as always on (5-minute proof-of-play slices).
+                turnSeconds = if (repeat <= 0) null else (total / 1000L).toInt(),
+            )
+        )
         onDemandJob = viewModelScope.launch {
             delay(total)
             finishOnDemand()
@@ -1421,15 +1448,16 @@ class PlayerViewModel @Inject constructor(
             Log.i(TAG, "'${item.name}' plays on top of the kiosk campaign")
             setKioskTriggerOnTop(true)
         }
+        val seconds = InteractivityCampaignMapper.displayDurationSeconds(content.zones, trigger)
         _uiManager.postValue(
-            UIManager.DisplayMedia(
+            UIManager.DisplayMedia.timed(
                 campaign,
                 InteractivityCampaignMapper.PLAYBACK_TYPE,
-                playbackReason = playbackReasonFor(source),
+                playbackReasonFor(source),
+                turnSeconds = seconds,
             )
         )
 
-        val seconds = InteractivityCampaignMapper.displayDurationSeconds(content.zones, trigger)
         interactivityEndJob = viewModelScope.launch {
             delay(seconds * 1000L)
             onInteractivityFinished(item.id, source)
