@@ -46,7 +46,9 @@ data class MediaItem(
     var mediaUrl: String,
     val zones: List<CampaignZone>? = null,
     val id: String,
-    val item_id: String? = null,
+    // `var`: trigger content arrives with the library id only in [id]; the interactivity mapper
+    // copies it here so its plays are reported (InteractivityCampaignMapper.nameLibraryItems).
+    var item_id: String? = null,
     val content_media_type: String? = null,
     val ad_slot: AdSlotPayload? = null,
     /** For a nested campaign item: the space its [zones] are stored in. See ZoneCanvas. */

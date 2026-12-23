@@ -34,6 +34,7 @@ object InteractivityCampaignMapper {
         }
 
         normalizeMediaTypes(zones)
+        nameLibraryItems(zones)
         applyTriggerAudio(zones, trigger)
 
         val duration = displayDurationSeconds(zones, trigger)
@@ -182,6 +183,32 @@ object InteractivityCampaignMapper {
         }
     }
 
+    /**
+     * Proof of play for trigger content. The backend sends a trigger's library items with their
+     * id as `id` and no `item_id` (create_interactivity), and plays are reported by `item_id`,
+     * so trigger plays (Run now, Local API, touch, key, time) were never reported. Copies `id`
+     * into `item_id` for library items; web apps report by their instance URL, and ads and nested
+     * layouts are left alone.
+     */
+    internal fun nameLibraryItems(zones: List<CampaignZone>) {
+        for (zone in zones) {
+            for (media in zone.mediaItems) {
+                val nested = media.zones
+                if (!nested.isNullOrEmpty()) {
+                    nameLibraryItems(nested)
+                    continue
+                }
+                if (!media.item_id.isNullOrBlank()) continue
+                val type = (media.mediaType as String?)?.trim()?.lowercase().orEmpty()
+                if (type == FragmentFactory.WEB_APP_INSTANCE || type == AD_SLOT) continue
+                val id = (media.id as String?)?.trim().orEmpty()
+                if (UUID_RE.matches(id)) media.item_id = id
+            }
+        }
+    }
+
+    private const val AD_SLOT = "ad_slot"
+    private val UUID_RE = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private const val DEFAULT_WIDTH = 1920
     private const val DEFAULT_HEIGHT = 1080
 }
