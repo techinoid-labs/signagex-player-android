@@ -9,7 +9,12 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import coil.decode.SvgDecoder
 import coil.load
+import android.graphics.drawable.Drawable
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
 import com.signagex.ai.FragmentFactory
 import com.signagex.ai.R
 import com.signagex.ai.data.AnimUtils.applyTransition
@@ -68,6 +73,32 @@ class ImageFragment : BaseFragment() {
         else -> ImageView.ScaleType.FIT_XY
     }
 
+    /**
+     * A missing or unreadable image used to leave the zone empty and still count as a
+     * completed play. It is now a failed play with the reason (proof of play contract v3).
+     */
+    private val loadFailureListener = object : RequestListener<Drawable> {
+        override fun onLoadFailed(
+            e: GlideException?,
+            model: Any?,
+            target: Target<Drawable>?,
+            isFirstResource: Boolean,
+        ): Boolean {
+            val cause = e?.rootCauses?.firstOrNull()?.javaClass?.simpleName
+            Log.w(TAG, "image failed to load: ${e?.message}")
+            if (isAdded) reportMediaFailed(if (cause != null) "image_load_failed: $cause" else "image_load_failed")
+            return false
+        }
+
+        override fun onResourceReady(
+            resource: Drawable?,
+            model: Any?,
+            target: Target<Drawable>?,
+            dataSource: DataSource?,
+            isFirstResource: Boolean,
+        ): Boolean = false
+    }
+
     private fun loadImage() {
         media?.let { mediaData ->
             if (mediaData.mediaType == FragmentFactory.STICKER) {
@@ -88,6 +119,9 @@ class ImageFragment : BaseFragment() {
                     imageView.load(file) {
                         decoderFactory(SvgDecoder.Factory())
                     }
+                } else {
+                    // Nothing can be shown: a failed play, not a completed one.
+                    reportMediaFailed("file_missing")
                 }
 
                 mediaData.settings?.rotation?.let { rotation ->
@@ -108,7 +142,7 @@ class ImageFragment : BaseFragment() {
                 imageView.scaleType = scaleTypeFor(mediaData.settings?.ratio)
 
                 val url = getFilePath(mediaData.mediaUrl, requireActivity())
-                Glide.with(this).load(url).into(imageView)
+                Glide.with(this).load(url).listener(loadFailureListener).into(imageView)
                 applyTransition(imageView, mediaData.settings?.transition)
             }
         }

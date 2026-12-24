@@ -52,6 +52,8 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
     ): View? {
         val view = inflater.inflate(R.layout.vlc_player_fragment, container, false)
         mPlayerView = view.findViewById(R.id.surface)
+        // A publish is holding the last picture on screen: it waits for this video's first frame.
+        handoverToken = com.signagex.ai.ui.player.ScreenHandoverOverlay.waitFor()
 
         // SGX-053: set here, not from applyDefaultSettings() — that method is never called
         // from anywhere, which is also why the CMS `ratio` setting has never reached video.
@@ -103,6 +105,7 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        handoverDone()
         releasePlayer()
         Log.d(TAG, "onDestroyView")
     }
@@ -138,7 +141,19 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         }
     }
 
+    /** Set while a publish holds the last picture until this video has drawn (ScreenHandover). */
+    private var handoverToken: Int? = null
+
+    private fun handoverDone() {
+        val token = handoverToken ?: return
+        handoverToken = null
+        com.signagex.ai.ui.player.ScreenHandoverOverlay.done(token)
+    }
+
+    override fun onRenderedFirstFrame() = handoverDone()
+
     override fun onPlayerError(error: PlaybackException) {
+        handoverDone()
         val shouldSkipImmediately = handleExoError(error, logManager, readableFileName(media?.mediaUrl))
         discardUnusableLocalFile(error)
 
@@ -147,10 +162,10 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
             // including source and parse errors — which sent debugging down the wrong path
             // entirely on the truncated-download bug. Report what actually happened.
             Log.w(TAG, "Skipping immediately: ${error.errorCodeName} (${error.message})")
-            playNextMedia()
+            reportMediaFailed("video_error: ${error.errorCodeName}")
         } else {
             Handler(Looper.getMainLooper()).postDelayed({
-                playNextMedia()
+                if (isAdded) reportMediaFailed("video_error: ${error.errorCodeName}")
             }, 3000)
         }
     }
@@ -218,7 +233,17 @@ class ExoPlayerFragment : BaseFragment(), Player.Listener {
         }
     }
 
-    override fun onPlaybackStateChanged(state: Int) = onExoPlayerStateChanged(state)
+    override fun onPlaybackStateChanged(state: Int) {
+        // Audio-only items never render a video frame: ready (or ended) is as drawn as they get.
+        if (state == Player.STATE_ENDED || (state == Player.STATE_READY && !hasVideoTrack())) handoverDone()
+        onExoPlayerStateChanged(state)
+    }
+
+    private fun hasVideoTrack(): Boolean = try {
+        mExoPlayer.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+    } catch (e: Exception) {
+        false
+    }
 
     private fun setVolumeForExoPlayer(volumeLevel: Int) {
         val clampedVolume = volumeLevel.coerceIn(0, 100)

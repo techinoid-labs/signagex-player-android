@@ -76,7 +76,9 @@ class PopSigningTest {
     @Test
     fun unsignedRestBodyIsPlainV1() {
         val body = Gson().fromJson(PopEnvelope.restBody("ABC123", entries, null, 1L), JsonObject::class.java)
-        assertEquals(setOf("player_code", "contents"), body.keySet())
+        // Contract v3 §2: `sender` on every REST body, signed or not.
+        assertEquals(setOf("player_code", "sender", "contents"), body.keySet())
+        assertEquals("android", body["sender"].asString)
         assertEquals("c1", body.getAsJsonArray("contents")[0].asJsonObject["content_id"].asString)
     }
 

@@ -2,6 +2,7 @@ package com.signagex.ai.playlist
 
 import android.util.Log
 import com.google.gson.Gson
+import com.signagex.ai.FragmentFactory
 import com.signagex.ai.FragmentFactory.getMediaTypeFromUrl
 import com.signagex.ai.domain.model.campaign.Campaign
 import com.signagex.ai.domain.model.campaign.CampaignResponse
@@ -58,6 +59,7 @@ class CampaignCycler {
     }
 
     private val MEDIA_TYPE_CONTENT = "content"
+    private val WEB_APP_IFRAME = "web-app-iframe"
 
     private fun parseCampaign(campaignJson: JSONObject) {
         mCampaigns.clear()
@@ -93,7 +95,18 @@ class CampaignCycler {
         for (zone in zones) {
             for (mediaItem in zone.mediaItems) {
                 if (mediaItem.mediaType == MEDIA_TYPE_CONTENT) {
-                    mediaItem.mediaType = getMediaTypeFromUrl(mediaItem.mediaUrl)
+                    val frame = mediaItem.settings?.iframeSrc
+                    if (mediaItem.settings?.kind == WEB_APP_IFRAME && !frame.isNullOrBlank()) {
+                        // A web app placed on a published screen layout's canvas. Its URL is in
+                        // settings.iframeSrc; mediaUrl is empty or a placeholder picture. As a
+                        // "text/html" page it showed blank (or the placeholder), and the empty
+                        // URL held the download screen for the whole screen. Play it like a
+                        // published web app: same URL form, offline copy, proof of play.
+                        mediaItem.mediaUrl = frame
+                        mediaItem.mediaType = FragmentFactory.WEB_APP_INSTANCE
+                    } else {
+                        mediaItem.mediaType = getMediaTypeFromUrl(mediaItem.mediaUrl)
+                    }
                 }
                 // Recurse regardless of this item's own type: a nested campaign is not
                 // required to be tagged NESTED_CAMPAIGN to carry zones.

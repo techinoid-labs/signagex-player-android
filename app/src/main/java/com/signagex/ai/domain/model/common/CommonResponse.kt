@@ -41,14 +41,23 @@ data class MediaItem(
     var settings: Settings? = null,
     val schedule: Schedule? = null,
     var mediaType: String,
-    val mediaUrl: String,
+    // `var`: a web app on a published layout's canvas arrives with no URL here (its URL is in
+    // settings.iframeSrc) and is normalized into a web app item. See CampaignCycler.
+    var mediaUrl: String,
     val zones: List<CampaignZone>? = null,
     val id: String,
-    val item_id: String? = null,
+    // `var`: trigger content arrives with the library id only in [id]; the interactivity mapper
+    // copies it here so its plays are reported (InteractivityCampaignMapper.nameLibraryItems).
+    var item_id: String? = null,
     val content_media_type: String? = null,
     val ad_slot: AdSlotPayload? = null,
     /** For a nested campaign item: the space its [zones] are stored in. See ZoneCanvas. */
     val canvas: Resolution? = null,
+    /**
+     * The playlist this item came from when a playlist sits in a campaign zone (proof of play
+     * contract v3). Sent back with the item's plays; absent from older CMS payloads.
+     */
+    val source_playlist_id: String? = null,
 ) : Serializable
 
 data class Settings(
@@ -83,6 +92,10 @@ data class Settings(
     val rotation: Int? = null,
     // Composition data (only present for composition media type)
     val composition: CompositionData? = null,
+    // A screen layout's canvas object keeps its properties here: `kind` ("web-app-iframe" for a
+    // web app placed on the canvas) and that web app's player URL in `iframeSrc`.
+    val kind: String? = null,
+    val iframeSrc: String? = null,
 ) : Serializable
 
 data class CompositionData(

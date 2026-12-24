@@ -52,6 +52,9 @@ class WebViewFragment : BaseFragment() {
 
     private var sdkHost: com.signagex.ai.data.appsdk.SignageXHost? = null
 
+    /** Set while a publish holds the last picture until this page has painted (ScreenHandover). */
+    private var handoverToken: Int? = null
+
     /** Scopes speech to this page, so one zone's teardown cannot silence another's. */
     private val ttsOwner: String = "webview-${hashCode()}"
 
@@ -89,6 +92,8 @@ class WebViewFragment : BaseFragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_webview, container, false)
         webView = view.findViewById(R.id.web_view)
+        // A publish is holding the last picture on screen: it waits for this page's first paint.
+        handoverToken = com.signagex.ai.ui.player.ScreenHandoverOverlay.waitFor()
         setupWebView()
         startTransitListening()
         loadUrl()
@@ -106,6 +111,7 @@ class WebViewFragment : BaseFragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         pageHandler.removeCallbacksAndMessages(null)
+        handoverDone()
         stopTransitListening()
         // Without this an announcement keeps playing over whatever content replaced this card.
         ttsEngine.stopIfOwner(ttsOwner)
@@ -192,6 +198,7 @@ class WebViewFragment : BaseFragment() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (view == null || view !== this@WebViewFragment.webView) return
+                    if (url != null && url != "about:blank") handoverAfterPaint(view)
                     // SGX-060: Deliver what we already hold so the page need not wait for
                     // demoTDM's next write to render its first frame.
                     publishTransitObject(transitDataSource.latestTransitObject)
@@ -220,6 +227,8 @@ class WebViewFragment : BaseFragment() {
                     view: WebView?, errorCode: Int, description: String?, failingUrl: String?,
                 ) {
                     Log.e(TAG, "Error loading page: $description")
+                    // The page failed: no point holding the old picture for it.
+                    handoverDone()
                 }
             }
         }
@@ -325,6 +334,37 @@ class WebViewFragment : BaseFragment() {
                 }, 12_000L)
             }
         }
+    }
+
+    /**
+     * The page has loaded: report it to the held picture once its content is actually on screen.
+     * API 23+ asks the renderer (visual state callback: the DOM as of now will be drawn in the
+     * next frame); older WebViews have no such callback. Either way a short settle follows, as
+     * on Linux, for script that paints right after load.
+     */
+    private fun handoverAfterPaint(view: WebView) {
+        if (handoverToken == null) return
+        val settle = Runnable { handoverDone() }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            try {
+                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        pageHandler.postDelayed(settle, com.signagex.ai.ui.player.ScreenHandover.PAGE_PAINT_MS)
+                    }
+                })
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "visual state callback unavailable: ${e.message}")
+            }
+        }
+        pageHandler.postDelayed(settle, com.signagex.ai.ui.player.ScreenHandover.PAGE_PAINT_MS)
+    }
+
+    /** This page no longer keeps the held picture (painted, failed, or gone). Once per page. */
+    private fun handoverDone() {
+        val token = handoverToken ?: return
+        handoverToken = null
+        com.signagex.ai.ui.player.ScreenHandoverOverlay.done(token)
     }
 
     private fun ctxOrNull(): android.content.Context? = context?.applicationContext
