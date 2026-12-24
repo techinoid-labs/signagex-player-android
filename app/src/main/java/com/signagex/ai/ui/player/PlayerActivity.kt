@@ -138,6 +138,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var mMainUI: ConstraintLayout
 
+    /** Holds the last picture over newly published content until it has drawn (no dark gap). */
+    private var handoverOverlay: ScreenHandoverOverlay? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Never restore saved fragments. Zone fragments live in containers created per campaign
         // (ZoneManager.createLayout), so after a process death — an in-place update relaunching
@@ -160,6 +163,10 @@ class PlayerActivity : AppCompatActivity() {
 
         frameLayout = findViewById(R.id.frameLayout)
         mMainUI = findViewById(R.id.constraintLayout)
+        handoverOverlay = ScreenHandoverOverlay(
+            overlay = findViewById(R.id.handoverOverlay),
+            backgroundColor = androidx.core.content.ContextCompat.getColor(this, R.color.background_color),
+        )
 
         touchCircleView = findViewById(R.id.touchCircleView)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -210,6 +217,17 @@ class PlayerActivity : AppCompatActivity() {
                 com.signagex.ai.data.diagnostics.IncidentReporter.campaignId =
                     (uiState as? DisplayMedia)?.campaign?.campaign_id
             }
+            // A publish holds the last picture until its layout has drawn (ScreenHandoverOverlay).
+            // Only the layout that publish produces is held; any other screen (a download in
+            // progress, a trigger, on-demand content, no content...) lets the picture go, so a
+            // held picture never covers content that must be seen.
+            var holdPicture = false
+            if (uiState !is ApplyRotation) {
+                val publishWantsHold = playerViewModel.takeHandoverRequest()
+                holdPicture = publishWantsHold && uiState is DisplayMedia &&
+                    !com.signagex.ai.data.kiosk.KioskCoverage.covering
+                if (!holdPicture) handoverOverlay?.release()
+            }
             // A stopped (licence/account) or never-paired player shows its own screen, and
             // off-hours shows the closed screen: never a kiosk over them.
             if (uiState !is ApplyRotation) {
@@ -234,7 +252,7 @@ class PlayerActivity : AppCompatActivity() {
                 is ConnectingScreen -> displayFullScreenFragment(ConnectingFragment())
                 is ApplyRotation -> handleRotation(uiState.rotation)
                 is DownloadingScreen -> downloadingScreen(uiState.mediaList)
-                is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason)
+                is DisplayMedia -> displayMedia(uiState.campaign, uiState.playbackReason, holdPicture)
                 is OffHoursScreen -> {
                     displayFullScreenFragment(OffHoursFragment.newInstance(uiState.state))
                     nowPlayingReporter.screenShown(NowPlaying.KEY_OFF_HOURS, NowPlaying.REASON_OFF_HOURS)
@@ -303,6 +321,8 @@ class PlayerActivity : AppCompatActivity() {
     private var locationPermissionPending = false
 
     override fun onDestroy() {
+        handoverOverlay?.destroy()
+        handoverOverlay = null
         kioskSurface?.release()
         kioskSurface = null
         exitConfirmationDialog.dismiss()
@@ -332,6 +352,7 @@ class PlayerActivity : AppCompatActivity() {
         // Fully hidden after all (a full-screen consent screen on some ROMs, or the user left
         // the app): the zones have stopped, so the next resume must rebuild them.
         pausedForOwnDialog = false
+        handoverOverlay?.clear()
         super.onStop()
     }
 
@@ -508,7 +529,11 @@ class PlayerActivity : AppCompatActivity() {
     private fun displayMedia(
         campaign: Campaign,
         playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
+        holdPicture: Boolean = false,
     ) {
+        // Captured before anything is removed: the old content stays on screen as a picture
+        // until the new layout's web pages / videos have drawn (6 s at most).
+        if (holdPicture) handoverOverlay?.hold(frameLayout)
         currentCampaignId = campaign.campaign_id
         currentPlaybackReason = playbackReason
         currentCampaignResolution = campaign.resolution

@@ -20,6 +20,24 @@
 
     </FrameLayout>
 
+    <!-- The last picture, held over newly published content until it has drawn
+         (ScreenHandoverOverlay). Right above frameLayout and below the kiosk and touch layers;
+         not clickable, so touches go through to the content. -->
+    <ImageView
+        android:id="@+id/handoverOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:ignore="ContentDescription" />
+
     <!-- Kiosk campaign: a full-screen page over signage (KioskSurface). Kept outside frameLayout,
          whose fragments and views are replaced on every campaign change. Inside this rotated
          container so the CMS screen rotation applies to it too. Below the touch feedback (3dp). -->

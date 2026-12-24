@@ -323,6 +323,20 @@ class PlayerViewModel @Inject constructor(
     /** The CMS stopped this screen (StoppedScreen is what it shows). */
     fun isShowingStopped(): Boolean = _uiManager.value is UIManager.StoppedScreen
 
+    /** When a publish (MQTT_MESSAGE_RECEIVED) last asked to hold the picture; 0 = no request. */
+    private var handoverRequestedAt = 0L
+
+    /**
+     * One-shot: true when the screen state about to be shown comes from a publish, so the
+     * activity holds the last picture over it (ScreenHandoverOverlay). Consumed by the first
+     * screen state after the publish, whatever it is; a stale request is ignored.
+     */
+    fun takeHandoverRequest(): Boolean {
+        val at = handoverRequestedAt
+        handoverRequestedAt = 0L
+        return at > 0L && SystemClock.elapsedRealtime() - at <= ScreenHandover.REQUEST_TTL_MS
+    }
+
     /** Paired: the CMS's record of this screen is stored. */
     fun isPaired(): Boolean = !mPref.getString(PREF_DEVICE_DETAILS).isNullOrEmpty()
 
@@ -598,6 +612,8 @@ class PlayerViewModel @Inject constructor(
         override fun onReceive(p0: Context?, p1: Intent?) {
             when (p1?.action) {
                 MQTT_MESSAGE_RECEIVED -> {
+                    // New content: keep the last picture on screen until it has drawn.
+                    handoverRequestedAt = SystemClock.elapsedRealtime()
                     startSignage(true)
                 }
 
