@@ -53,6 +53,7 @@ class ProofOfPlayRepository @Inject constructor(
     }
 
     fun recordCompletedPlay(play: ResolvedAdPlay) {
+        if (coveredByKiosk(play)) return
         playCounterStore.recordPlay(
             play.slot.slot_timeline_id,
             play.daypart,
@@ -68,6 +69,7 @@ class ProofOfPlayRepository @Inject constructor(
      * towards the ad's frequency and is reported, as a partial play.
      */
     fun recordPartialPlay(play: ResolvedAdPlay, shownMs: Long) {
+        if (coveredByKiosk(play)) return
         val fullMs = play.durationSeconds.coerceAtLeast(1) * 1000L
         val percent = ((shownMs * 100) / fullMs).toInt().coerceIn(1, 99)
         playCounterStore.recordPlay(
@@ -84,6 +86,17 @@ class ProofOfPlayRepository @Inject constructor(
                 durationSeconds = (shownMs / 1000L).toInt().coerceAtLeast(1),
             )
         )
+    }
+
+    /**
+     * An ad a kiosk campaign covered (at any moment of its run) was not seen: it is neither
+     * reported nor counted towards its frequency, the same rule as content and the other
+     * players. A failed ad is still reported: the failure is not about who could see it.
+     */
+    private fun coveredByKiosk(play: ResolvedAdPlay): Boolean {
+        if (!com.signagex.ai.data.kiosk.KioskCoverage.coveredDuring(play.startedAtMs)) return false
+        Log.d(TAG, "ad ${play.slot.slot_timeline_id} was covered by a kiosk campaign — not reported")
+        return true
     }
 
     fun recordFailedPlay(

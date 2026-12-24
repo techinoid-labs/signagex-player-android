@@ -21,7 +21,11 @@ class ContentPopQueueTest {
         seconds: Int = 10,
         touched: Boolean = false,
         campaign: String? = null,
-    ) = PlayRecord(content, ms(at), seconds, status, reason, touched, campaign, 1, "Zone 1")
+        entity: String? = null,
+        playlist: String? = null,
+        percent: Int? = null,
+        error: String? = null,
+    ) = PlayRecord(content, ms(at), seconds, status, reason, touched, campaign, 1, "Zone 1", entity, playlist, percent, error)
 
     @Test
     fun playsOnTheSameUtcDayMergeAndKeepTheLastPlayedAt() {
@@ -87,10 +91,10 @@ class ContentPopQueueTest {
     fun touchedAndDiagnosticsFollowTheEntry() {
         val q = ContentPopQueue()
         q.record(play("2026-11-02T10:00:00.000Z", touched = true, campaign = "camp-a"), ::id)
-        q.record(play("2026-11-02T10:01:00.000Z", touched = false, campaign = "camp-b"), ::id)
+        q.record(play("2026-11-02T10:01:00.000Z", touched = false, campaign = "camp-a"), ::id)
         val r = q.snapshot().single().toReport()
         assertEquals(true, r.userTouched)
-        assertEquals("camp-b", r.campaignId)
+        assertEquals("camp-a", r.campaignId)
         assertEquals(1, r.zoneId)
         assertEquals("Zone 1", r.zoneName)
 
@@ -126,7 +130,7 @@ class ContentPopQueueTest {
     }
 
     @Test
-    fun mqttOnlyEntriesAreDroppedAfter24HoursAndOldPlaysAfter30Days() {
+    fun mqttOnlyEntriesStayUntilRestConfirmsAndOldPlaysGoAfter30Days() {
         val q = ContentPopQueue()
         q.record(play("2026-11-02T10:00:00.000Z", content = "mqtt"), ::id)
         q.record(play("2026-11-02T10:00:00.000Z", content = "rest"), ::id)
@@ -141,8 +145,80 @@ class ContentPopQueueTest {
         assertEquals("only the 30-day-old play goes now", 1, q.prune(now))
         assertEquals(setOf("mqtt", "rest"), q.snapshot().map { it.contentId }.toSet())
 
-        assertEquals(1, q.prune(now + ContentPopQueue.MQTT_ONLY_RETENTION_MS))
-        assertEquals(listOf("rest"), q.snapshot().map { it.contentId })
+        // Contract v3 §4.4: an MQTT copy is not a confirmation, so the entry stays (it used to go after 24 h).
+        assertEquals(0, q.prune(now + 25 * 60 * 60_000L))
+        assertEquals(setOf("mqtt", "rest"), q.snapshot().map { it.contentId }.toSet())
+        // Only REST confirming it (remove) or the 30-day limit takes it out.
+        assertEquals(2, q.prune(ms("2026-12-02T10:00:00.000Z")))
+        assertTrue(q.isEmpty())
+    }
+
+    @Test
+    fun differentCampaignsNeverShareAnEntry() {
+        val q = ContentPopQueue()
+        q.record(play("2026-11-02T10:00:00.000Z", campaign = "camp-a"), ::id)
+        q.record(play("2026-11-02T10:01:00.000Z", campaign = "camp-b"), ::id)
+        q.record(play("2026-11-02T10:02:00.000Z", campaign = "camp-a"), ::id)
+        val byCampaign = q.snapshot().associate { it.campaignId to it.playCount }
+        assertEquals(mapOf("camp-a" to 2, "camp-b" to 1), byCampaign)
+    }
+
+    @Test
+    fun playlistAndKindAreKeptApart() {
+        val q = ContentPopQueue()
+        q.record(play("2026-11-02T10:00:00.000Z", playlist = "pl-1"), ::id)
+        q.record(play("2026-11-02T10:01:00.000Z", playlist = "pl-2"), ::id)
+        q.record(play("2026-11-02T10:02:00.000Z"), ::id)
+        q.record(play("2026-11-02T10:03:00.000Z", playlist = "pl-1"), ::id)
+        q.record(play("2026-11-02T10:04:00.000Z", content = "app-1", entity = "web_app"), ::id)
+        val reports = q.snapshot().map { it.toReport() }
+        assertEquals(2, reports.single { it.sourcePlaylistId == "pl-1" }.playCount)
+        assertEquals(1, reports.single { it.sourcePlaylistId == "pl-2" }.playCount)
+        assertEquals(1, reports.single { it.sourcePlaylistId == null && it.contentId == "c1" }.playCount)
+        val app = reports.single { it.contentId == "app-1" }
+        assertEquals("web_app", app.entityType)
+        assertNull(reports.single { it.sourcePlaylistId == "pl-2" }.entityType)
+    }
+
+    @Test
+    fun partialPlaysSendTheirAveragePercent() {
+        val q = ContentPopQueue()
+        val partial = ContentPlayReport.STATUS_PARTIAL
+        q.record(play("2026-11-02T10:00:00.000Z", status = partial, percent = 40), ::id)
+        q.record(play("2026-11-02T10:01:00.000Z", status = partial, percent = 61), ::id)
+        val r = q.snapshot().single().toReport()
+        assertEquals(2, r.playCount)
+        assertEquals(50, r.completionPercent)
+
+        val done = ContentPopQueue().apply { record(play("2026-11-02T10:00:00.000Z", percent = 80), ::id) }
+        assertNull("completed plays send no percent", done.snapshot().single().toReport().completionPercent)
+    }
+
+    @Test
+    fun failedPlaysKeepTheirReasonApart() {
+        val q = ContentPopQueue()
+        val failed = ContentPlayReport.STATUS_FAILED
+        q.record(play("2026-11-02T10:00:00.000Z", status = failed, error = "video_error: ERROR_CODE_IO"), ::id)
+        q.record(play("2026-11-02T10:01:00.000Z", status = failed, error = "file_missing"), ::id)
+        q.record(play("2026-11-02T10:02:00.000Z", status = failed, error = "file_missing"), ::id)
+        val reports = q.snapshot().map { it.toReport() }
+        assertEquals(2, reports.size)
+        assertEquals(2, reports.single { it.errorMessage == "file_missing" }.playCount)
+
+        val ok = ContentPopQueue().apply { record(play("2026-11-02T10:00:00.000Z", error = "ignored"), ::id) }
+        assertNull("only failed plays carry an error", ok.snapshot().single().toReport().errorMessage)
+    }
+
+    @Test
+    fun oldQueuedEntriesWithoutTheNewFieldsStillSend() {
+        // A queue saved by 1.0.33 has none of the v3 fields: Gson leaves them null/0.
+        val json = "[{\"contentId\":\"c1\",\"utcDay\":\"2026-11-02\",\"status\":\"partial\",\"playbackReason\":\"scheduled\",\"playCount\":2,\"playbackTime\":9,\"lastPlayedAtMs\":1793577600000,\"clientEventId\":\"old-1\"}]"
+        val old: List<PendingContentPlay> = com.google.gson.Gson().fromJson(json, object : com.google.gson.reflect.TypeToken<List<PendingContentPlay>>() {}.type)
+        val r = ContentPopQueue(old).snapshot().single().toReport()
+        assertEquals("old-1", r.clientEventId)
+        assertNull(r.completionPercent)
+        assertNull(r.entityType)
+        assertNull(r.sourcePlaylistId)
     }
 
     @Test

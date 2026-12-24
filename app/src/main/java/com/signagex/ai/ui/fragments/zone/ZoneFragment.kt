@@ -1,6 +1,7 @@
 package com.signagex.ai.ui.fragments.zone
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -23,6 +24,7 @@ import com.signagex.ai.adslot.pop.ProofOfPlayRepository
 import com.signagex.ai.data.pop.ContentPlayReport
 import com.signagex.ai.data.pop.ContentPlayTracker
 import com.signagex.ai.data.pop.ContentProofOfPlayPublisher
+import com.signagex.ai.data.pop.PlayRules
 import com.signagex.ai.data.nowplaying.NowPlayingReporter
 import com.signagex.ai.data.restriction.RestrictionEngine
 import com.signagex.ai.domain.model.campaign.CampaignZone
@@ -101,6 +103,17 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private var zoneHasPlaying = true
     private var playingCount = 0
 
+    /**
+     * How long this zone's layout stays on screen, and when (elapsedRealtime) that runs out.
+     * Null: until something replaces it. Tells the end of a turn from a cut for proof of play.
+     */
+    private var turnSeconds: Int? = null
+    private var turnEndsAtMs: Long? = null
+
+    /** The same for the zones of the campaign item on screen (see [handleNestedZones]). */
+    private var nestedTurnSeconds: Int? = null
+    private var nestedTurnEndsAtMs: Long? = null
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?,
     ): View? {
@@ -118,6 +131,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
         isMainZone = requireArguments().getBoolean(ARG_MAIN_ZONE, false)
         playbackReason = requireArguments().getString(ARG_PLAYBACK_REASON)
             ?: ContentPlayReport.REASON_SCHEDULED
+        turnSeconds = requireArguments().getInt(ARG_TURN_SECONDS, -1).takeIf { it > 0 }
+        turnEndsAtMs = requireArguments().getLong(ARG_TURN_ENDS_AT, -1L).takeIf { it > 0 }
         mCampaignResolution =
             requireArguments().getSerializable(ARG_CAMPAIGN_RESOLUTION) as? Resolution
                 ?: Resolution(1280, 720)
@@ -133,6 +148,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         // report it. Before, it was silently dropped, which is why plays that clearly
         // appeared on screen had no proof of play.
         finalizeAdPlayOnExit()
+        // The same for content: it leaves the screen now. Cut short, it is reported as partial
+        // (or not at all under the minimum) instead of being counted later with the hidden time.
+        finalizeContentPlay(teardownEnding())
         durationJob?.cancel()
         contentPopHeartbeatJob?.cancel()
         stopRequestJob?.cancel()
@@ -150,8 +168,9 @@ class ZoneFragment : Fragment(), IPlaylistController {
         nestedContainers.clear()
         shownCampaignItemId = null
         finalizeAdPlayOnExit()
-        // Report whatever was in-flight rather than silently discarding it.
-        finalizeContentPlay()
+        // Report whatever was in-flight rather than silently discarding it: at the end of the
+        // layout's time (the screen loop moved on) it had its turn; before that it was cut.
+        finalizeContentPlay(teardownEnding())
         super.onDestroyView()
     }
 
@@ -232,6 +251,10 @@ class ZoneFragment : Fragment(), IPlaylistController {
             // The campaign on screen comes round again (everything else is skipped right now):
             // it keeps running rather than restarting every few seconds.
             if (isCampaignItem && mediaItem.id == shownCampaignItemId && nestedContainers.isNotEmpty()) {
+                // Its zones keep playing into this new turn: move their end with it.
+                setNestedTurn(mediaItem, turns)
+                childFragmentManager.fragments.filterIsInstance<ZoneFragment>()
+                    .forEach { it.extendTurn(nestedTurnSeconds, nestedTurnEndsAtMs) }
                 reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { turns > 1 })
                 setDuration(if (turns > 1) itemSeconds(mediaItem) else Int.MAX_VALUE, parentCampaign)
                 return
@@ -246,6 +269,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     skippedCount++
                     continue
                 }
+                setNestedTurn(mediaItem, turns)
                 handleNestedZones(zones, parentCampaign, mediaItem.canvas)
                 shownCampaignItemId = mediaItem.id
                 // Timed like any other item. It had no timer, so a playlist that reached a
@@ -298,9 +322,17 @@ class ZoneFragment : Fragment(), IPlaylistController {
                 }
 
                 is AdSlotPlayDecision.NotAdSlot -> {
-                    // Start tracking this content play for proof-of-play
-                    pendingContentTracker = newContentTracker(mediaItem, parentCampaign)
+                    // Start tracking this content play for proof-of-play. An item alone in its
+                    // zone is on screen for its layout's whole time: one play per showing of it
+                    // in that time, or 300 s slices when the time has no end (PlayRules).
+                    val single = if (turns == 1) PlayRules.singleItemTiming(itemSeconds(mediaItem), turnSeconds) else null
+                    val expectedSeconds = if (single != null) single.expectedSeconds else itemSeconds(mediaItem)
+                    pendingContentTracker = newContentTracker(mediaItem, parentCampaign, expectedSeconds)
                     if (!loadFragment(mediaItem)) {
+                        // It should have played and could not: a failed play (contract v3 §4.1).
+                        pendingContentTracker?.let {
+                            contentProofOfPlayPublisher.reportFailedPlay(it, "no_renderer: ${mediaItem.mediaType}")
+                        }
                         pendingContentTracker = null
                         skippedCount++
                         continue
@@ -308,9 +340,11 @@ class ZoneFragment : Fragment(), IPlaylistController {
                     reportNowPlaying(mediaItem, itemSeconds(mediaItem).takeIf { turns > 1 })
                     if (turns == 1) {
                         // Single-item playlist never re-enters this loop, so there's no
-                        // natural point to finalize the play. Flush it periodically instead.
+                        // natural point to finalize the play. Close one per showing (or per
+                        // 300 s slice when always on); the end of the layout's time closes the
+                        // last one (see teardownEnding).
                         setDuration(Int.MAX_VALUE, parentCampaign)
-                        startContentPopHeartbeat()
+                        single?.sliceSeconds?.let { startContentPopHeartbeat(it * 1000L) }
                     } else {
                         setDuration(itemSeconds(mediaItem), parentCampaign)
                     }
@@ -346,7 +380,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
      * Starts PoP tracking for [mediaItem] in [zone]. The campaign id is left out for
      * interactivity / on-demand content: there it is the interactivity's id, not a campaign's.
      */
-    private fun newContentTracker(mediaItem: MediaItem, zone: CampaignZone): ContentPlayTracker {
+    private fun newContentTracker(mediaItem: MediaItem, zone: CampaignZone, expectedSeconds: Int?): ContentPlayTracker {
         val scheduled = playbackReason == ContentPlayReport.REASON_SCHEDULED
         return ContentPlayTracker(
             mediaItem = mediaItem,
@@ -355,6 +389,7 @@ class ZoneFragment : Fragment(), IPlaylistController {
             zoneId = zone.id,
             // The payload zones carry no name; same label the ad-slot PoP uses.
             zoneName = "Zone ${zone.id}",
+            expectedSeconds = expectedSeconds,
         )
     }
 
@@ -380,7 +415,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
             withContext(Dispatchers.Main) {
                 pendingAdPlay?.let { proofOfPlayRepository.recordCompletedPlay(it) }
                 pendingAdPlay = null
-                finalizeContentPlay()
+                // The item's turn is over: it played in full.
+                finalizeContentPlay(PlayRules.Ending.NATURAL)
                 playNextMedia(parentCampaign = parentCampaign)
             }
         }
@@ -388,25 +424,19 @@ class ZoneFragment : Fragment(), IPlaylistController {
 
     /**
      * SGX: Single-item playlists never re-enter [playNextMedia], so [finalizeContentPlay]
-     * would otherwise never run for them. This periodically flushes the current segment as
-     * a completed play and starts a fresh tracker for the same item, without touching the
-     * displayed fragment.
+     * would otherwise never run for them. Decision D1 (contract v3 §7.3): every 300 s on
+     * screen is one completed play; the slice still running when the item goes is reported as
+     * partial when the zone is cleared or destroyed. The displayed fragment is not touched.
      */
-    private fun startContentPopHeartbeat() {
+    private fun startContentPopHeartbeat(periodMs: Long = CONTENT_POP_HEARTBEAT_MS) {
         contentPopHeartbeatJob?.cancel()
         contentPopHeartbeatJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             while (true) {
-                delay(CONTENT_POP_HEARTBEAT_MS)
+                delay(periodMs)
                 withContext(Dispatchers.Main) {
                     val previous = pendingContentTracker ?: return@withContext
-                    finalizeContentPlay()
-                    pendingContentTracker = ContentPlayTracker(
-                        mediaItem = previous.mediaItem,
-                        playbackReason = previous.playbackReason,
-                        campaignId = previous.campaignId,
-                        zoneId = previous.zoneId,
-                        zoneName = previous.zoneName,
-                    )
+                    finalizeContentPlay(PlayRules.Ending.NATURAL)
+                    pendingContentTracker = previous.nextSlice()
                 }
             }
         }
@@ -482,12 +512,38 @@ class ZoneFragment : Fragment(), IPlaylistController {
         }
     }
 
+    /** How the item on screen ended if the zone goes now: see [PlayRules.endingAtTeardown]. */
+    private fun teardownEnding(): PlayRules.Ending =
+        PlayRules.endingAtTeardown(SystemClock.elapsedRealtime(), turnEndsAtMs)
+
+    /**
+     * The campaign item's zones get the item's turn: its own length when the zone takes turns,
+     * otherwise this zone's layout time.
+     */
+    private fun setNestedTurn(mediaItem: MediaItem, turns: Int) {
+        if (turns > 1) {
+            val seconds = itemSeconds(mediaItem)
+            nestedTurnSeconds = seconds
+            nestedTurnEndsAtMs = SystemClock.elapsedRealtime() + seconds * 1000L
+        } else {
+            nestedTurnSeconds = turnSeconds
+            nestedTurnEndsAtMs = turnEndsAtMs
+        }
+    }
+
+    /** A nested zone that keeps playing into its campaign item's next turn. */
+    fun extendTurn(seconds: Int?, endsAtMs: Long?) {
+        turnSeconds = seconds
+        turnEndsAtMs = endsAtMs
+    }
+
     /** Takes the current item off screen and reports its proof of play. */
     private fun clearZone() {
         removeAllFragments(childFragmentManager)
         clearNestedZones()
         contentPopHeartbeatJob?.cancel()
-        finalizeContentPlay()
+        // Normally the item's own timer already reported it; anything still open was cut short.
+        finalizeContentPlay(teardownEnding())
         pendingAdPlay = null
     }
 
@@ -652,6 +708,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
     private fun loadNestedZoneFragment(zone: CampaignZone, containerId: Int) {
         val fragment = ZoneFragment.newInstance(
             zone, layoutCampaignId.orEmpty(), mCampaignResolution, playbackReason,
+            turnSeconds = nestedTurnSeconds,
+            turnEndsAtMs = nestedTurnEndsAtMs,
         )
         childFragmentManager.beginTransaction()
             .replace(containerId, fragment)
@@ -690,7 +748,10 @@ class ZoneFragment : Fragment(), IPlaylistController {
         private const val ARG_CAMPAIGN_RESOLUTION = "campaign_resolution"
         private const val ARG_PLAYBACK_REASON = "playback_reason"
         private const val ARG_MAIN_ZONE = "main_zone"
-        private const val CONTENT_POP_HEARTBEAT_MS = 120_000L // 2 minutes
+        private const val ARG_TURN_SECONDS = "turn_seconds"
+        private const val ARG_TURN_ENDS_AT = "turn_ends_at"
+        /** Decision D1: an item alone in its zone is one completed play per 5 minutes. */
+        private const val CONTENT_POP_HEARTBEAT_MS = PlayRules.ALWAYS_ON_SLICE_SECONDS * 1000L
 
         /** An item's length when the CMS sent none. */
         private const val DEFAULT_ITEM_SECONDS = 10
@@ -718,6 +779,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
             campaignResolution: Resolution? = null,
             playbackReason: String = ContentPlayReport.REASON_SCHEDULED,
             mainZone: Boolean = false,
+            turnSeconds: Int? = null,
+            turnEndsAtMs: Long? = null,
         ): ZoneFragment {
             val fragment = ZoneFragment()
             val args = Bundle()
@@ -726,21 +789,36 @@ class ZoneFragment : Fragment(), IPlaylistController {
             campaignResolution?.let { args.putSerializable(ARG_CAMPAIGN_RESOLUTION, it) }
             args.putString(ARG_PLAYBACK_REASON, playbackReason)
             args.putBoolean(ARG_MAIN_ZONE, mainZone)
+            turnSeconds?.let { args.putInt(ARG_TURN_SECONDS, it) }
+            turnEndsAtMs?.let { args.putLong(ARG_TURN_ENDS_AT, it) }
             fragment.arguments = args
             return fragment
         }
     }
 
     override fun nextMedia() {
-        Log.d(TAG, "use this method when any error or exception occurs in the fragment")
+        mediaFailed("playback_error", null)
+    }
+
+    /**
+     * The item on screen could not be shown (missing or broken file, decoder error). Reported
+     * as a failed play with the reason; the zone moves on at the item's normal end.
+     */
+    override fun mediaFailed(errorMessage: String, media: MediaItem?) {
+        // A late report from an item that already left the screen must not fail the next one.
+        val current = pendingContentTracker?.mediaItem ?: pendingAdPlay?.resolvedMedia
+        if (media != null && current != null && media !== current && media.id != current.id) {
+            Log.d(TAG, "media failure for ${media.id} ignored: ${current.id} is on screen now")
+            return
+        }
+        Log.d(TAG, "media failed in zone: $errorMessage")
         pendingAdPlay?.let { play ->
             proofOfPlayRepository.recordFailedPlay(play, errorMessage = "playback_interrupted")
             pendingAdPlay = null
         }
-        // Report failed content play on playback error
         contentPopHeartbeatJob?.cancel()
         pendingContentTracker?.let { tracker ->
-            contentProofOfPlayPublisher.reportFailedPlay(tracker)
+            contentProofOfPlayPublisher.reportFailedPlay(tracker, errorMessage)
             pendingContentTracker = null
         }
     }
@@ -776,7 +854,8 @@ class ZoneFragment : Fragment(), IPlaylistController {
             if (partialPlayback) pendingContentTracker?.partial = true
             pendingAdPlay?.let { proofOfPlayRepository.recordCompletedPlay(it) }
             pendingAdPlay = null
-            finalizeContentPlay()
+            // The web app decided its item is done: completed, unless it asked for partial.
+            finalizeContentPlay(if (partialPlayback) PlayRules.Ending.CUT else PlayRules.Ending.NATURAL)
             playNextMedia(parentCampaign)
         }
     }
@@ -794,18 +873,15 @@ class ZoneFragment : Fragment(), IPlaylistController {
     }
 
     /**
-     * Finalizes and reports the current content play (if any) as completed.
-     * Called before transitioning to the next content item.
+     * Reports the current content play (if any) and forgets it. [ending] says whether the item
+     * had its full time ([PlayRules.Ending.NATURAL]) or was taken off early
+     * ([PlayRules.Ending.CUT]); [PlayRules] decides completed, partial or nothing.
      */
-    private fun finalizeContentPlay() {
+    private fun finalizeContentPlay(ending: PlayRules.Ending) {
         pendingContentTracker?.let { tracker ->
-            if (tracker.partial) {
-                contentProofOfPlayPublisher.reportPartialPlay(tracker)
-            } else {
-                contentProofOfPlayPublisher.reportCompletedPlay(tracker)
-            }
-            Log.d(TAG, "record media proof-of-play ${tracker.mediaItem.item_id}")
             pendingContentTracker = null
+            contentProofOfPlayPublisher.reportEnded(tracker, ending)
+            Log.d(TAG, "record media proof-of-play ${tracker.mediaItem.item_id} ($ending)")
         }
     }
 }

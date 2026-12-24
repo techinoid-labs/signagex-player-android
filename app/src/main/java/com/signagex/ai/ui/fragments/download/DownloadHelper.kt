@@ -42,10 +42,16 @@ object DownloadHelper {
     }
 
 
+    /** Only http(s) URLs can be handed to the download manager. */
+    fun isDownloadableUrl(url: String?): Boolean {
+        val u = url ?: return false // the download manager compares the scheme case-sensitively
+        return u.startsWith("http://") || u.startsWith("https://")
+    }
+
     private fun filterZones(campaignZone: List<CampaignZone>, context: Context) {
         try {
             AdSlotDownloadExtension.collectDownloadUrls(campaignZone).forEach { url ->
-                if (hasDownloadable(context, url)) downloadableMediaSet.add(url)
+                if (isDownloadableUrl(url) && hasDownloadable(context, url)) downloadableMediaSet.add(url)
             }
             for (zone in campaignZone) {
                 Log.d("DownloadHelper", "filterZones: $zone")
@@ -76,6 +82,14 @@ object DownloadHelper {
 
                     if (urlToDownload == null) {
                         Log.w("DownloadHelper", "media url null found $media")
+                        continue
+                    }
+                    // The download manager takes only http(s). An empty or other URL threw
+                    // there, and that one item held the download screen (0 of 1) for the
+                    // whole screen: nothing else played. Skip it; its zone shows the item
+                    // as it can (or reports it failed).
+                    if (!isDownloadableUrl(urlToDownload)) {
+                        Log.w("DownloadHelper", "not a downloadable URL, skipped: '$urlToDownload' (${media.mediaType}, ${media.id})")
                         continue
                     }
 
